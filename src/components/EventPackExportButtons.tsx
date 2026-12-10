@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import { beginDriveSignIn } from '../lib/googleDrive'
 import {
-  downloadFullEventWorkbook,
+  downloadWorkbookWithImages,
   type EquipmentListState,
 } from '../lib/equipmentList'
 import type { TripBridge } from '../lib/tripBridge'
 import { openReturnTripCard } from '../lib/tripBridge'
 import {
+  collectSchemePngFiles,
+  collectSchemePngFilesForScreens,
   describeTripSendResult,
   publishEventWorkbookEditLink,
+  schemeFilesToEmbedded,
   sendAllSchemes,
   type TripScreenCaptureTarget,
 } from '../lib/tripUpload'
@@ -36,16 +39,31 @@ export default function EventPackExportButtons({
 }: EventPackExportButtonsProps) {
   const [busy, setBusy] = useState<'excel' | 'drive' | 'trip' | null>(null)
 
+  const captureEveryScreen = async () => {
+    if (screens.length > 0 && activeScreenId && onActivateScreen) {
+      return collectSchemePngFilesForScreens(
+        screens,
+        activeScreenId,
+        onActivateScreen,
+        state.meta.eventName,
+      )
+    }
+    return collectSchemePngFiles(state.meta.eventName)
+  }
+
   const run = async (kind: 'excel' | 'drive') => {
     if (busy) return
     setBusy(kind)
     try {
+      const files = await captureEveryScreen()
       if (kind === 'excel') {
-        await downloadFullEventWorkbook(state)
+        await downloadWorkbookWithImages(state, schemeFilesToEmbedded(files))
         return
       }
-      const link = await publishEventWorkbookEditLink(state)
-      window.alert(`Excel на Google Drive. Ссылка для правки:\n${link}`)
+      const link = await publishEventWorkbookEditLink(state, files)
+      window.alert(
+        `На Google Drive ${files.length} схем (тикшорет и хашмаль каждого экрана).\n${link}`,
+      )
     } catch (error) {
       if (error instanceof Error && (error.message === 'cancelled' || error.message === 'redirecting')) return
       window.alert(

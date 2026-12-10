@@ -986,6 +986,14 @@ export async function buildFullEventWorkbook(state: EquipmentListState): Promise
   return equipmentListToXlsxBlob(state, schemes)
 }
 
+export async function downloadWorkbookWithImages(
+  state: EquipmentListState,
+  images: EmbeddedSchemeImage[],
+): Promise<void> {
+  const blob = await equipmentListToXlsxBlob(state, images)
+  downloadBlob(blob, getFullEventXlsxFilename(state.meta))
+}
+
 export async function downloadFullEventWorkbook(state: EquipmentListState): Promise<void> {
   const blob = await buildFullEventWorkbook(state)
   downloadBlob(blob, getFullEventXlsxFilename(state.meta))

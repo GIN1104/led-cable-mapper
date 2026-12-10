@@ -149,13 +149,19 @@ export async function buildSchemeFileFromElement(
 /**
  * Снимает все видимые панели схем на странице (data + power).
  */
-export async function collectSchemePngFiles(eventName?: string): Promise<SchemeUploadFile[]> {
+export async function collectSchemePngFiles(
+  eventName?: string,
+  onlyScreenName?: string,
+): Promise<SchemeUploadFile[]> {
+  const want = onlyScreenName?.trim() || ''
+  const matches = (panel: HTMLElement) =>
+    !want || panel.getAttribute('data-screen-name')?.trim() === want
   const dataPanels = [
     ...document.querySelectorAll<HTMLElement>('[data-scheme-panel="data"]'),
-  ]
+  ].filter(matches)
   const powerPanels = [
     ...document.querySelectorAll<HTMLElement>('[data-scheme-panel="power"]'),
-  ]
+  ].filter(matches)
   if (dataPanels.length === 0 && powerPanels.length === 0) {
     throw new Error('Схемы не найдены на странице. Дождитесь расчёта сетки.')
   }
@@ -244,7 +250,12 @@ export async function collectSchemePngFilesForScreens(
       )
       activateScreen(screen.id)
       await waitForSchemePanels(screen.name)
-      const batch = await collectSchemePngFiles(eventName)
+      const batch = await collectSchemePngFiles(eventName, screen.name)
+      if (screens.length > 1 && batch.length < 2) {
+        throw new Error(
+          `Экран «${screen.name || screen.id}»: нет обеих схем (тикшорет и хашмаль).`,
+        )
+      }
       files.push(...batch)
     }
   } finally {
@@ -252,6 +263,11 @@ export async function collectSchemePngFilesForScreens(
   }
   if (files.length === 0) {
     throw new Error('Не удалось снять схемы ни с одного экрана.')
+  }
+  if (screens.length > 1 && files.length < screens.length * 2) {
+    throw new Error(
+      `Снято ${files.length} схем, а экранов ${screens.length}. На Google Drive и в отправку нужны тикшорет и хашмаль каждого экрана.`,
+    )
   }
   return files
 }
@@ -763,6 +779,8 @@ export async function sendAllSchemes(
   linkInTrip: boolean
   /** Карточка приняла Excel.xlsx со ссылкой в ячейке и в примечании */
   excelInTrip: boolean
+  /** Схемы не попали в Google Drive */
+  driveError?: string | null
 }> {
   onStatus?.('Вход в Google Drive…')
   await ensureDriveAccess()
@@ -775,12 +793,14 @@ export async function sendAllSchemes(
   )
 
   let editLink: string | null = null
+  let driveError: string | null = null
   if (state) {
     try {
       onStatus?.('Excel на Google Drive…')
       editLink = await publishEventWorkbookEditLink(state, pack.pngs)
-    } catch {
-      editLink = null
+    } catch (error) {
+      driveError =
+        error instanceof Error ? error.message : 'Не удалось сохранить схемы на Google Drive'
     }
   }
 
@@ -804,6 +824,7 @@ export async function sendAllSchemes(
       editLink,
       linkInTrip: Boolean(editLink),
       excelInTrip: false,
+      driveError,
     }
   } catch (error) {
     if (!editLink) throw error
@@ -818,8 +839,14 @@ export function describeTripSendResult(result: {
   editLink: string | null
   linkInTrip: boolean
   excelInTrip: boolean
+  driveError?: string | null
 }): { status: string; confirm: string } {
   const lines = [`В выезд отправлено файлов: ${result.uploaded}.`]
+  if (result.driveError) {
+    lines.push(`Google Drive не сохранил схемы: ${result.driveError}`)
+  } else if (result.editLink) {
+    lines.push('На Google Drive в таблице все схемы: тикшорет и хашмаль каждого экрана.')
+  }
   if (result.linkInTrip) {
     lines.push(
       'В карточке блок «Ссылки на Google Таблицы» — по ссылке можно перейти.',
