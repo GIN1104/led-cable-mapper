@@ -3,6 +3,12 @@
  * Формат сверен с файлом, сохранённым из NovaLCT (версия ScreenInfo 1006).
  */
 import type { DataChain, ScreenConfig } from '../types'
+import {
+  cabinetLabel,
+  normalizeStripWidths,
+  stripIndexForCol,
+} from './cabinetGrid'
+import { resolveStripPitch } from './stripPitch'
 
 /** Кабинет в карте Screen Connection NovaLCT (.scr) */
 export interface NovaLctCabinetRegion {
@@ -74,13 +80,25 @@ function pixelGrid(chains: DataChain[], config: ScreenConfig) {
       rowH[cab.row] = Math.max(rowH[cab.row] ?? 0, cab.pixelsHigh)
     }
   }
-  const fallbackW = colW.find((w) => w > 0) ?? 128
-  const fallbackH = rowH.find((h) => h > 0) ?? 128
+  // Empty / без маршрута: размер из override кубика или питча полосы
+  const widths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
   for (let col = 0; col < config.cabinetsWide; col++) {
-    if (!colW[col]) colW[col] = fallbackW
+    const stripIdx = stripIndexForCol(col, widths)
+    const geo = resolveStripPitch(config, stripIdx)
+    for (let row = 0; row < config.cabinetsHigh; row++) {
+      const label = cabinetLabel(row, col, config.cabinetsHigh)
+      const override = config.cabinetPixels?.[label]
+      const w = override?.wide ?? geo.pixelsWide
+      const h = override?.high ?? geo.pixelsHigh
+      colW[col] = Math.max(colW[col] ?? 0, w)
+      rowH[row] = Math.max(rowH[row] ?? 0, h)
+    }
+  }
+  for (let col = 0; col < config.cabinetsWide; col++) {
+    if (!colW[col]) colW[col] = 128
   }
   for (let row = 0; row < config.cabinetsHigh; row++) {
-    if (!rowH[row]) rowH[row] = fallbackH
+    if (!rowH[row]) rowH[row] = 128
   }
   const colX = new Array<number>(config.cabinetsWide).fill(0)
   const rowY = new Array<number>(config.cabinetsHigh).fill(0)

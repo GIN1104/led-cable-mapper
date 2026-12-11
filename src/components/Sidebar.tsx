@@ -20,6 +20,8 @@ import type {
 
   CustomDensityInput,
 
+  DataChain,
+
 } from '../types'
 
 import { CONTROLLER_MODELS, createScreen } from '../types'
@@ -76,6 +78,14 @@ import {
   summarizeRowMix,
   suggestBigSmallMixForHeight,
 } from '../lib/rowMix'
+import {
+  emptyCandidatesOnStripLeave,
+  markCabinetsEmptyWithStripSize,
+  setEmptyCabinetPixels,
+  stripDefaultCabinetPixels,
+} from '../lib/stripEmpty'
+import { downloadNovaLctScr } from '../lib/novaLctScr'
+import { downloadNovaLctMappingXlsx } from '../lib/novaLctMapSheet'
 
 const METER_INPUT_DEBOUNCE_MS = 400
 
@@ -127,6 +137,11 @@ interface SidebarProps {
     screenCount: number
 
   }
+
+  /** Цепочки тикшорет — для экспорта NovaLCT .scr */
+  dataChains?: DataChain[]
+
+  eventName?: string
 
   isOpen?: boolean
 
@@ -533,6 +548,10 @@ export default function Sidebar({
 
   globalTotals,
 
+  dataChains = [],
+
+  eventName = '',
+
   isOpen = false,
 
   onClose,
@@ -549,6 +568,98 @@ export default function Sidebar({
   const canDualVx = stripCount > 1
 
   const otherScreens = screens.filter((s) => s.id !== config.id)
+
+  /** Текущий стрип для пошагового empty (как в NovaStar) */
+  const [focusedStripIndex, setFocusedStripIndex] = useState(0)
+  const [pendingEmptyLeave, setPendingEmptyLeave] = useState<{
+    fromIndex: number
+    toIndex: number
+    labels: string[]
+  } | null>(null)
+  const [showEmptySizeEditor, setShowEmptySizeEditor] = useState(false)
+
+  useEffect(() => {
+    setFocusedStripIndex((i) => Math.min(i, Math.max(0, stripCount - 1)))
+  }, [stripCount, config.id])
+
+  const requestFocusStrip = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(stripCount - 1, nextIndex))
+    if (clamped === focusedStripIndex) return
+    // Кубики с тикшорет считаем «заполненными»; остальное — кандидаты в empty
+    const filled = new Set<string>()
+    for (const chain of dataChains) {
+      if (chain.isBackup) continue
+      for (const cab of chain.cabinets) filled.add(cab.label)
+    }
+    // Если на стрипе уже красили empty — предлагаем добить незаполненные
+    const stripAlreadyHasEmpty = (config.emptyCabinets ?? []).some((label) => {
+      const col = Math.max(0, parseInt(label.replace(/^[A-Z]+/, ''), 10) - 1)
+      const widths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
+      let acc = 0
+      for (let si = 0; si < widths.length; si++) {
+        if (col < acc + widths[si]!) return si === focusedStripIndex
+        acc += widths[si]!
+      }
+      return false
+    })
+    const filledForPrompt =
+      emptyPaintMode || stripAlreadyHasEmpty || filled.size > 0 ? filled : undefined
+    const unmarked = emptyCandidatesOnStripLeave(
+      config,
+      focusedStripIndex,
+      filledForPrompt,
+    )
+    if (unmarked.length > 0) {
+      setPendingEmptyLeave({
+        fromIndex: focusedStripIndex,
+        toIndex: clamped,
+        labels: unmarked,
+      })
+      return
+    }
+    setFocusedStripIndex(clamped)
+  }
+
+  const confirmEmptyLeave = (markEmpty: boolean, openSizeEditor: boolean) => {
+    if (!pendingEmptyLeave) return
+    let next = config
+    if (markEmpty) {
+      next = markCabinetsEmptyWithStripSize(config, pendingEmptyLeave.labels)
+      onChange(next)
+    }
+    setFocusedStripIndex(pendingEmptyLeave.toIndex)
+    setPendingEmptyLeave(null)
+    if (openSizeEditor && markEmpty) setShowEmptySizeEditor(true)
+  }
+
+  const handleControllerChange = (model: ControllerModel) => {
+    const next: ScreenConfig = {
+      ...config,
+      controllerModel: model,
+      ...(model !== 'NovaStar VX1000' && config.dualVx1000
+        ? { dualVx1000: false }
+        : {}),
+    }
+    onChange(syncCabinetGridFromMeters(next))
+  }
+
+  const handleDownloadNovaLctScr = () => {
+    try {
+      downloadNovaLctScr(dataChains, config, eventName)
+    } catch (error) {
+      window.alert(
+        error instanceof Error ? error.message : 'Не удалось сохранить .scr для NovaLCT.',
+      )
+    }
+  }
+
+  const handleDownloadNovaLctXlsx = () => {
+    void downloadNovaLctMappingXlsx(dataChains, config, eventName).catch((error) => {
+      window.alert(
+        error instanceof Error ? error.message : 'Не удалось сохранить таблицу NovaLCT.',
+      )
+    })
+  }
 
   const applyStripCount = (count: number) => {
     const n = Math.max(1, Math.min(count, config.cabinetsWide))
@@ -1133,14 +1244,35 @@ export default function Sidebar({
                         : pitch.kind === 'screen' && pitch.screenId
                           ? `screen:${pitch.screenId}`
                           : 'inherit'
+                  const isFocused = focusedStripIndex === i
                   return (
                     <div
                       key={i}
-                      className="rounded border border-slate-200 bg-white p-2 space-y-1.5"
+                      className={`rounded border p-2 space-y-1.5 ${
+                        isFocused
+                          ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-300'
+                          : 'border-slate-200 bg-white'
+                      }`}
                     >
-                      <p className="text-[11px] font-semibold text-slate-700">
-                        Strip {i + 1}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          className="text-[11px] font-semibold text-slate-700 hover:text-emerald-800"
+                          onClick={() => requestFocusStrip(i)}
+                        >
+                          Strip {i + 1}
+                          {isFocused ? ' · сейчас' : ''}
+                        </button>
+                        {stripCount > 1 && i < stripCount - 1 && isFocused && (
+                          <button
+                            type="button"
+                            className="rounded border border-emerald-500 bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                            onClick={() => requestFocusStrip(i + 1)}
+                          >
+                            Далее → Strip {i + 2}
+                          </button>
+                        )}
+                      </div>
                       <div className="flex flex-col gap-2">
                         <label className="block text-[10px] font-medium text-slate-600">
                           Кубик (из списка)
@@ -1643,7 +1775,7 @@ export default function Sidebar({
 
               value={config.controllerModel}
 
-              onChange={(e) => update('controllerModel', e.target.value as ControllerModel)}
+              onChange={(e) => handleControllerChange(e.target.value as ControllerModel)}
 
             >
 
@@ -1854,23 +1986,137 @@ export default function Sidebar({
           </Field>
 
           {config.emptyCabinets.length > 0 && (
-
-            <button
-
-              type="button"
-
-              className="text-xs text-red-500 underline hover:text-red-700"
-
-              onClick={() => onChange({ ...config, emptyCabinets: [] })}
-
-            >
-
-              Clear all empty ({config.emptyCabinets.length})
-
-            </button>
-
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="text-xs text-red-500 underline hover:text-red-700"
+                  onClick={() =>
+                    onChange({
+                      ...config,
+                      emptyCabinets: [],
+                      cabinetPixels: Object.fromEntries(
+                        Object.entries(config.cabinetPixels ?? {}).filter(
+                          ([label]) => !config.emptyCabinets.includes(label),
+                        ),
+                      ),
+                    })
+                  }
+                >
+                  Clear all empty ({config.emptyCabinets.length})
+                </button>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-emerald-700 underline hover:text-emerald-900"
+                  onClick={() => setShowEmptySizeEditor((v) => !v)}
+                >
+                  {showEmptySizeEditor ? 'Скрыть размеры empty' : 'Размеры empty-кубиков…'}
+                </button>
+              </div>
+              {showEmptySizeEditor && (
+                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded border border-slate-200 bg-white p-2">
+                  <p className="text-[10px] text-slate-500">
+                    По умолчанию — размер линии (стрипа). Можно задать пиксели каждому
+                    empty, как в NovaStar.
+                  </p>
+                  {config.emptyCabinets.map((label) => {
+                    const widths = normalizeStripWidths(
+                      config.stripWidths,
+                      config.cabinetsWide,
+                    )
+                    const col = Math.max(0, parseInt(label.replace(/^[A-Z]+/, ''), 10) - 1)
+                    let stripIdx = 0
+                    let acc = 0
+                    for (let si = 0; si < widths.length; si++) {
+                      if (col < acc + widths[si]!) {
+                        stripIdx = si
+                        break
+                      }
+                      acc += widths[si]!
+                    }
+                    const def = stripDefaultCabinetPixels(config, stripIdx)
+                    const cur = config.cabinetPixels?.[label] ?? def
+                    return (
+                      <div
+                        key={label}
+                        className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                      >
+                        <span className="w-8 font-semibold text-slate-700">{label}</span>
+                        <label className="flex items-center gap-1 text-slate-600">
+                          W
+                          <input
+                            type="number"
+                            min={1}
+                            className="w-16 rounded border border-slate-200 px-1 py-0.5"
+                            value={cur.wide}
+                            onChange={(e) =>
+                              onChange(
+                                setEmptyCabinetPixels(
+                                  config,
+                                  label,
+                                  parseInt(e.target.value, 10) || cur.wide,
+                                  cur.high,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                        <label className="flex items-center gap-1 text-slate-600">
+                          H
+                          <input
+                            type="number"
+                            min={1}
+                            className="w-16 rounded border border-slate-200 px-1 py-0.5"
+                            value={cur.high}
+                            onChange={(e) =>
+                              onChange(
+                                setEmptyCabinetPixels(
+                                  config,
+                                  label,
+                                  cur.wide,
+                                  parseInt(e.target.value, 10) || cur.high,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                        <span className="text-[10px] text-slate-400">
+                          линия {def.wide}×{def.high}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           )}
 
+        </section>
+
+        <section className="space-y-3">
+          <SectionTitle>NovaLCT / Novastar</SectionTitle>
+          <p className="text-[10px] leading-snug text-slate-500">
+            Файл Screen Connection для загрузки в NovaLCT → Screen Configuration →
+            Screen Connection → Open. Empty-кубики пишутся с размером линии.
+          </p>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              className="w-full rounded-lg border border-violet-300 bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-950 hover:bg-violet-100 disabled:opacity-50"
+              disabled={dataChains.filter((c) => !c.isBackup).length === 0}
+              onClick={handleDownloadNovaLctScr}
+            >
+              Скачать NovaLCT .scr
+            </button>
+            <button
+              type="button"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              disabled={dataChains.filter((c) => !c.isBackup).length === 0}
+              onClick={handleDownloadNovaLctXlsx}
+            >
+              Таблица NovaLCT (xlsx)
+            </button>
+          </div>
         </section>
 
 
@@ -2109,6 +2355,52 @@ export default function Sidebar({
         </div>
 
       </div>
+
+      {pendingEmptyLeave && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-3 sm:items-center">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="empty-leave-title"
+            className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
+          >
+            <h3 id="empty-leave-title" className="text-sm font-semibold text-slate-900">
+              Strip {pendingEmptyLeave.fromIndex + 1}: незаполненные кубики
+            </h3>
+            <p className="mt-2 text-xs leading-snug text-slate-600">
+              Не помечено {pendingEmptyLeave.labels.length} куб. Сделать их empty
+              (размер как у линии стрипа), как в NovaStar?
+            </p>
+            <p className="mt-1 text-[10px] text-slate-400">
+              {pendingEmptyLeave.labels.slice(0, 12).join(', ')}
+              {pendingEmptyLeave.labels.length > 12 ? '…' : ''}
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              <button
+                type="button"
+                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                onClick={() => confirmEmptyLeave(true, false)}
+              >
+                Да — empty с размером линии
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-emerald-400 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-950 hover:bg-emerald-100"
+                onClick={() => confirmEmptyLeave(true, true)}
+              >
+                Да — и настроить размер каждого
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                onClick={() => confirmEmptyLeave(false, false)}
+              >
+                Нет — оставить как есть
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </aside>
 

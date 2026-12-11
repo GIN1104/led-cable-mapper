@@ -30,6 +30,10 @@ export function screenRoutingKey(screen: ScreenConfig): string {
     screen.controllerModel,
     screen.trunkLengthM,
     screen.emptyCabinets.slice().sort().join(','),
+    Object.entries(screen.cabinetPixels ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([label, px]) => `${label}:${px.wide}x${px.high}`)
+      .join(','),
     (screen.stripWidths ?? []).join(','),
     (screen.stripHeights ?? []).join(','),
     screen.dualVx1000 ? 1 : 0,

@@ -229,6 +229,12 @@ export interface ScreenConfig {
    */
   stripRowMixBands: RowMixBand[][]
 
+  /**
+   * Пиксели конкретного кубика (метка A1, B2…), в т.ч. empty — как в NovaStar.
+   * Имеют приоритет над питчем полосы.
+   */
+  cabinetPixels?: Record<string, { wide: number; high: number }>
+
   /** @deprecated мигрируется в stripRowMixBands при sync */
   rowMixBands?: RowMixBand[]
 

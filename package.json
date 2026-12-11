@@ -17,7 +17,8 @@
     "verify:equipment": "tsx scripts/verify-equipment-list.mts",
     "verify:sketch": "tsx scripts/verify-sketch-pdf.mts",
     "verify:novalct": "tsx scripts/verify-novalct-scr.mts",
-    "verify:cell-size": "tsx scripts/verify-cell-size.mts"
+    "verify:cell-size": "tsx scripts/verify-cell-size.mts",
+    "verify:strip-heights": "tsx scripts/verify-strip-heights.mts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

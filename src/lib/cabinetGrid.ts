@@ -301,8 +301,11 @@ export function applyStripHeightAt(
     heights,
   )
 
+  // Поднимаем cabinetsHigh заранее, чтобы sync не clamp'ил новую высоту
+  const nextCabinetsHigh = Math.max(...heights, config.cabinetsHigh)
   return syncCabinetGridFromMeters({
     ...config,
+    cabinetsHigh: nextCabinetsHigh,
     wallHeightM,
     stripHeights: heights,
   })
@@ -518,13 +521,24 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
   )
 
   const prevHeights = working.stripHeights
+  /**
+   * Потолок для нормализации уже заданных высот полос.
+   * Нельзя clamp'ить по старому cabinetsHigh: иначе правка одной полосы
+   * (выше стены) сжимается, wallEditedByUser срабатывает ложно и
+   * sync пересчитывает ВСЕ полосы из метров стены — «слетают» предыдущие.
+   */
+  const prevHeightCeiling = Math.max(
+    working.cabinetsHigh,
+    1,
+    ...(prevHeights ?? []).map((h) => Math.max(1, Math.floor(Number(h)) || 1)),
+  )
   const resetHeights =
     stripHeightsNeedInit(prevHeights, stripWidths.length, working.cabinetsHigh) ||
     Boolean(prevHeights?.every((h) => h === working.cabinetsHigh))
 
   const prevNorm =
     prevHeights && prevHeights.length === stripWidths.length
-      ? normalizeStripHeights(prevHeights, stripWidths.length, working.cabinetsHigh)
+      ? normalizeStripHeights(prevHeights, stripWidths.length, prevHeightCeiling)
       : null
   const impliedWallFromPrev =
     prevNorm && prevNorm.length > 0
@@ -801,15 +815,18 @@ export function generateCabinetGrid(config: ScreenConfig): Cabinet[] {
         const mixGeo = resolveStripRowMixPitch(config, stripIdx, rowInStrip)
         if (mixGeo) geo = mixGeo
       }
+      const override = config.cabinetPixels?.[label]
+      const pixelsWide = override?.wide ?? geo.pixelsWide
+      const pixelsHigh = override?.high ?? geo.pixelsHigh
       cabinets.push({
         id: label,
         label,
         row,
         col,
         rowLetter,
-        pixelsWide: geo.pixelsWide,
-        pixelsHigh: geo.pixelsHigh,
-        totalPixels: geo.totalPixels,
+        pixelsWide,
+        pixelsHigh,
+        totalPixels: pixelsWide * pixelsHigh,
         maxPowerW: config.maxPowerPerCabinetW,
       })
     }

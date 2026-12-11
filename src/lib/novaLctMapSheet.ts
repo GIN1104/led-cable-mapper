@@ -72,15 +72,15 @@ export async function downloadNovaLctMappingXlsx(
 
   const note = book.addWorksheet('Как ввести')
   note.getCell('A1').value =
-    'Бинарный .scr из этого приложения пока отключён: неверная сборка роняет NovaLCT.'
+    'Предпочтительно: кнопка «Скачать NovaLCT .scr» — Open в Screen Connection.'
   note.getCell('A2').value =
-    'В NovaLCT: Screen Configuration → Screen Connection — разместите кубики по Col/Row и проводу по Port + Connect #.'
+    'Эта таблица — запасной ручной ввод: Screen Configuration → Screen Connection по Col/Row и Port + Connect #.'
   note.getCell('A3').value =
     `Экран: ${config.name}, ${config.wallWidthM}×${config.wallHeightM} м, сетка ${config.cabinetsWide}×${config.cabinetsHigh}.`
   note.getCell('A4').value =
     'Port и Sender считаются с нуля (как в NovaLCT). Connect # — порядок в цепочке с нуля.'
   note.getCell('A5').value =
-    'Если пришлёте рабочий .scr, сохранённый из вашей NovaLCT, можно будет сделать совместимый экспорт файла.'
+    'Empty-кубики в .scr пишутся с размером линии (стрипа) или с вашим override пикселей.'
 
   const buffer = await book.xlsx.writeBuffer()
   downloadBlob(

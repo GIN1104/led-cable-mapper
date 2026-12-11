@@ -30,6 +30,7 @@ import {
   HIGH_PIXEL_SCREEN_THRESHOLD,
   needsHighPixelController,
 } from './lib/constants'
+import { assessControllerResolution } from './lib/controllerLimits'
 import { isLargeGrid, fullRoutingKey } from './lib/screenConfigHash'
 import { useActiveRouting, useAllScreensRouting } from './hooks/useRoutingResults'
 import Sidebar from './components/Sidebar'
@@ -123,19 +124,72 @@ function SummaryCard({
   )
 }
 
+function isCabinetLabelInGrid(label: string, wide: number, high: number): boolean {
+  const match = /^([A-Z]+)(\d+)$/.exec(label)
+  if (!match) return false
+  const col = parseInt(match[2], 10) - 1
+  let letterIndex = 0
+  for (const ch of match[1]!) {
+    letterIndex = letterIndex * 26 + (ch.charCodeAt(0) - 64)
+  }
+  const row = high - 1 - (letterIndex - 1)
+  return row >= 0 && row <= high - 1 && col >= 0 && col <= wide - 1
+}
+
 function pruneEmptyFromGrid(emptyCabinets: string[], wide: number, high: number): string[] {
-  const maxCol = wide - 1
-  return emptyCabinets.filter((label) => {
-    const match = /^([A-Z]+)(\d+)$/.exec(label)
-    if (!match) return false
-    const col = parseInt(match[2], 10) - 1
-    let letterIndex = 0
-    for (const ch of match[1]) {
-      letterIndex = letterIndex * 26 + (ch.charCodeAt(0) - 64)
+  return emptyCabinets.filter((label) => isCabinetLabelInGrid(label, wide, high))
+}
+
+/** Оставляет в ручной схеме только метки, попадающие в новую сетку (без авто-пересборки). */
+function pruneManualOverridesToGrid(
+  overrides: ManualOverrides,
+  wide: number,
+  high: number,
+): ManualOverrides {
+  const keep = (label: string) => isCabinetLabelInGrid(label, wide, high)
+  const dataPorts: Record<string, number> = {}
+  for (const [label, port] of Object.entries(overrides.dataPorts ?? {})) {
+    if (keep(label)) dataPorts[label] = port
+  }
+  const powerLines: Record<string, number> = {}
+  for (const [label, line] of Object.entries(overrides.powerLines ?? {})) {
+    if (keep(label)) powerLines[label] = line
+  }
+  const dataPortChains: Record<number, string[]> = {}
+  for (const [port, labels] of Object.entries(overrides.dataPortChains ?? {})) {
+    const next = labels.filter(keep)
+    if (next.length > 0) dataPortChains[Number(port)] = next
+  }
+  const powerLineChains: Record<number, string[]> = {}
+  for (const [line, labels] of Object.entries(overrides.powerLineChains ?? {})) {
+    const next = labels.filter(keep)
+    if (next.length > 0) powerLineChains[Number(line)] = next
+  }
+  const dataStartPoints: Record<number, string> = {}
+  for (const [port, start] of Object.entries(overrides.dataStartPoints ?? {})) {
+    if (start && keep(start)) dataStartPoints[Number(port)] = start
+    else {
+      const first = dataPortChains[Number(port)]?.[0]
+      if (first) dataStartPoints[Number(port)] = first
     }
-    const row = high - 1 - (letterIndex - 1)
-    return row >= 0 && row <= high - 1 && col >= 0 && col <= maxCol
-  })
+  }
+  const powerStartPoints: Record<number, string> = {}
+  for (const [line, start] of Object.entries(overrides.powerStartPoints ?? {})) {
+    if (start && keep(start)) powerStartPoints[Number(line)] = start
+    else {
+      const first = powerLineChains[Number(line)]?.[0]
+      if (first) powerStartPoints[Number(line)] = first
+    }
+  }
+  return {
+    ...overrides,
+    dataPorts,
+    powerLines,
+    dataPortChains,
+    powerLineChains,
+    dataStartPoints,
+    powerStartPoints,
+  }
 }
 
 export default function App() {
@@ -432,42 +486,71 @@ export default function App() {
     const gridKey = `${activeScreen.id}:${activeScreen.cabinetsWide}x${activeScreen.cabinetsHigh}`
     if (gridKey === prevGridSize.current) return
 
+    const prevParts = prevGridSize.current.split(':')
+    const prevSize = prevParts[1]?.split('x') ?? []
+    const prevWide = Number(prevSize[0]) || 0
+    const prevId = prevParts[0] ?? ''
+    const wideChanged =
+      prevId === activeScreen.id && prevWide > 0 && prevWide !== activeScreen.cabinetsWide
     prevGridSize.current = gridKey
 
     const applyGridChange = () => {
       setRoutingByScreen((prev) => {
         const current = prev[activeScreen.id] ?? EMPTY_SCREEN_ROUTING
         if (!current.manualModeData && !current.manualModePower) return prev
-        const auto = buildAutoManualOverrides(activeScreen)
+
+        // Смена ширины сетки ломает привязку колонок — пересобираем из auto.
+        // Рост/сжатие только по высоте: метки A1… стабильны, сохраняем ручную схему.
+        if (wideChanged) {
+          const auto = buildAutoManualOverrides(activeScreen)
+          return {
+            ...prev,
+            [activeScreen.id]: {
+              ...current,
+              manualOverrides: {
+                dataPorts: current.manualModeData
+                  ? auto.dataPorts
+                  : current.manualOverrides.dataPorts,
+                dataStartPoints: current.manualModeData
+                  ? auto.dataStartPoints
+                  : current.manualOverrides.dataStartPoints,
+                dataPortChains: current.manualModeData
+                  ? auto.dataPortChains
+                  : current.manualOverrides.dataPortChains,
+                powerLines: current.manualModePower
+                  ? auto.powerLines
+                  : current.manualOverrides.powerLines,
+                powerStartPoints: current.manualModePower
+                  ? auto.powerStartPoints
+                  : current.manualOverrides.powerStartPoints,
+                powerLineChains: current.manualModePower
+                  ? auto.powerLineChains
+                  : current.manualOverrides.powerLineChains,
+                dataPortControllers: current.manualOverrides.dataPortControllers,
+                dataPortColors: current.manualOverrides.dataPortColors,
+                powerLineColors: current.manualOverrides.powerLineColors,
+              },
+            },
+          }
+        }
+
+        const pruned = pruneManualOverridesToGrid(
+          current.manualOverrides,
+          activeScreen.cabinetsWide,
+          activeScreen.cabinetsHigh,
+        )
         return {
           ...prev,
           [activeScreen.id]: {
             ...current,
-            manualOverrides: {
-              dataPorts: current.manualModeData
-                ? auto.dataPorts
-                : current.manualOverrides.dataPorts,
-              dataStartPoints: current.manualModeData
-                ? auto.dataStartPoints
-                : current.manualOverrides.dataStartPoints,
-              dataPortChains: current.manualModeData
-                ? auto.dataPortChains
-                : current.manualOverrides.dataPortChains,
-              powerLines: current.manualModePower
-                ? auto.powerLines
-                : current.manualOverrides.powerLines,
-              powerStartPoints: current.manualModePower
-                ? auto.powerStartPoints
-                : current.manualOverrides.powerStartPoints,
-              powerLineChains: current.manualModePower
-                ? auto.powerLineChains
-                : current.manualOverrides.powerLineChains,
-            },
+            manualOverrides: pruned,
           },
         }
       })
-      setDataPaintUndo((u) => ({ ...u, [activeScreen.id]: [] }))
-      setPowerPaintUndo((u) => ({ ...u, [activeScreen.id]: [] }))
+      if (wideChanged) {
+        setDataPaintUndo((u) => ({ ...u, [activeScreen.id]: [] }))
+        setPowerPaintUndo((u) => ({ ...u, [activeScreen.id]: [] }))
+      }
       setScreens((prev) =>
         prev.map((s) =>
           s.id === activeScreen.id
@@ -478,6 +561,13 @@ export default function App() {
                   s.cabinetsWide,
                   s.cabinetsHigh,
                 ),
+                cabinetPixels: s.cabinetPixels
+                  ? Object.fromEntries(
+                      Object.entries(s.cabinetPixels).filter(([label]) =>
+                        isCabinetLabelInGrid(label, s.cabinetsWide, s.cabinetsHigh),
+                      ),
+                    )
+                  : s.cabinetPixels,
               }
             : s,
         ),
@@ -1494,6 +1584,13 @@ export default function App() {
     )
   })()
   const maxPixelsPerPort = getMaxPixelsPerDataPort(config.refreshRate)
+  const controllerAlert = assessControllerResolution({
+    model: config.controllerModel,
+    dualVx1000: config.dualVx1000,
+    refreshRate: config.refreshRate,
+    pixelsWide: screenPixelsWide,
+    pixelsHigh: screenPixelsHigh,
+  })
   const maxCabinetsPerPort =
     result != null
       ? getMaxCabinetsPerDataPort(config.refreshRate, result.summary.pixelsPerCabinet)
@@ -1538,6 +1635,8 @@ export default function App() {
           showCombinedPacking={showCombinedPacking}
           onShowCombinedPackingChange={setShowCombinedPacking}
           globalTotals={globalTotals}
+          dataChains={result?.dataChains ?? []}
+          eventName={equipmentList?.meta.eventName ?? ''}
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
         />
@@ -1672,6 +1771,21 @@ export default function App() {
                 <strong className="text-red-950">MCTRL4K</strong>
               </div>
             )}
+
+          {controllerAlert && (
+            <div
+              className="no-print shrink-0 border-b-4 border-red-950 bg-red-600 px-3 py-2 text-sm font-semibold leading-snug text-white sm:px-6"
+              role="alert"
+            >
+              {controllerAlert.outputText && <p>{controllerAlert.outputText}</p>}
+              {controllerAlert.inputText && (
+                <p className={controllerAlert.outputText ? 'mt-1' : undefined}>
+                  {controllerAlert.inputText}
+                </p>
+              )}
+              <p className="mt-1 font-bold text-white">{controllerAlert.suggestion}</p>
+            </div>
+          )}
 
           <div className="print-only border-b border-slate-300 px-6 py-4">
             <h1 className="text-lg font-bold">
