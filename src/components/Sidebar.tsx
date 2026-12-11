@@ -22,6 +22,8 @@ import type {
 
   DataChain,
 
+  ScreenControllerUnit,
+
 } from '../types'
 
 import { CONTROLLER_MODELS, createScreen } from '../types'
@@ -56,7 +58,12 @@ import {
   applyStripHeightAt,
   setStripWidthAt,
   syncCabinetGridFromMeters,
+  normalizeScreenControllers,
 } from '../lib/cabinetGrid'
+import {
+  getControllerDeviceName,
+  getControllerDevicePorts,
+} from '../lib/controllerLimits'
 import {
   inheritStripPitch,
   normalizeStripPitchConfigs,
@@ -632,15 +639,63 @@ export default function Sidebar({
     if (openSizeEditor && markEmpty) setShowEmptySizeEditor(true)
   }
 
+  const screenControllers = normalizeScreenControllers(config)
+
   const handleControllerChange = (model: ControllerModel) => {
+    // Смена «основной» модели: обновляем Ctrl 1, остальные без изменений
+    const units = normalizeScreenControllers(config).map((u, i) =>
+      i === 0 ? { ...u, model } : u,
+    )
     const next: ScreenConfig = {
       ...config,
       controllerModel: model,
-      ...(model !== 'NovaStar VX1000' && config.dualVx1000
-        ? { dualVx1000: false }
-        : {}),
+      controllers: units,
+      ...(units.length === 1 ? { dualVx1000: false } : {}),
     }
     onChange(syncCabinetGridFromMeters(next))
+  }
+
+  const commitControllers = (
+    units: ScreenControllerUnit[],
+    stripIds?: number[],
+  ) => {
+    const normalized = units.length > 0 ? units : [{ id: 1, model: config.controllerModel }]
+    const allowed = normalized.map((u) => u.id)
+    onChange(
+      syncCabinetGridFromMeters({
+        ...config,
+        controllers: normalized,
+        controllerModel: normalized[0]!.model,
+        dualVx1000:
+          normalized.length === 2 &&
+          normalized.every((u) => u.model === 'NovaStar VX1000'),
+        stripControllerIds: normalizeStripControllerIds(
+          stripIds ?? config.stripControllerIds,
+          stripCount,
+          allowed,
+        ),
+      }),
+    )
+  }
+
+  const addControllerUnit = () => {
+    const units = [...normalizeScreenControllers(config)]
+    const nextId = Math.max(0, ...units.map((u) => u.id)) + 1
+    units.push({ id: nextId, model: config.controllerModel })
+    commitControllers(units)
+  }
+
+  const removeControllerUnit = (id: number) => {
+    const units = normalizeScreenControllers(config).filter((u) => u.id !== id)
+    if (units.length === 0) return
+    commitControllers(units)
+  }
+
+  const setControllerUnitModel = (id: number, model: ControllerModel) => {
+    const units = normalizeScreenControllers(config).map((u) =>
+      u.id === id ? { ...u, model } : u,
+    )
+    commitControllers(units)
   }
 
   const handleDownloadNovaLctScr = () => {
@@ -668,7 +723,11 @@ export default function Sidebar({
         ...config,
         stripWidths: equalStripWidths(n, config.cabinetsWide),
         stripHeights: normalizeStripHeights(config.stripHeights, n, config.cabinetsHigh),
-        stripControllerIds: normalizeStripControllerIds(config.stripControllerIds, n),
+        stripControllerIds: normalizeStripControllerIds(
+          config.stripControllerIds,
+          n,
+          normalizeScreenControllers(config).map((u) => u.id),
+        ),
         stripPitchConfigs: normalizeStripPitchConfigs(config.stripPitchConfigs, n),
         stripRowMixBands: normalizeStripRowMixBands(
           config.stripRowMixBands,
@@ -696,23 +755,19 @@ export default function Sidebar({
   const rowMixOn = isRowMixActive(config)
 
   const applyDualVx1000 = (next: boolean) => {
-    onChange(
-      syncCabinetGridFromMeters({
-        ...config,
-        dualVx1000: next,
-        stripControllerIds: next
-          ? normalizeStripControllerIds(
-              config.stripControllerIds?.length === stripCount
-                ? config.stripControllerIds
-                : defaultStripControllerIds(stripCount),
-              stripCount,
-            )
-          : normalizeStripControllerIds(config.stripControllerIds, stripCount),
-        ...(next && config.controllerModel !== 'NovaStar VX1000'
-          ? { controllerModel: 'NovaStar VX1000' as ControllerModel }
-          : {}),
-      }),
-    )
+    if (next) {
+      commitControllers(
+        [
+          { id: 1, model: 'NovaStar VX1000' },
+          { id: 2, model: 'NovaStar VX1000' },
+        ],
+        defaultStripControllerIds(stripCount, [1, 2]),
+      )
+      return
+    }
+    commitControllers([{ id: 1, model: config.controllerModel || 'NovaStar VX1000' }], [
+      1,
+    ])
   }
 
   const updateInt = (key: keyof ScreenConfig, raw: string, min = 1) => {
@@ -1381,44 +1436,31 @@ export default function Sidebar({
               </p>
             </div>
 
-          {/* 2× VX1000: всегда под Strips — при 1 полосе подсказка, при ≥2 — toggle */}
-          {!canDualVx ? (
-            <div className="space-y-2 rounded-lg border-2 border-dashed border-blue-300 bg-blue-50/80 p-3 shadow-sm">
-              <p className="text-sm font-semibold text-slate-900">
-                2× VX1000 / Два контроллера
-              </p>
-              <p className="text-[11px] leading-snug text-slate-600">
-                Выберите ≥2 полосы в списке Strips выше, чтобы включить 2× VX1000
-                (только тикшорет/data). Края → VX1, центр → VX2.
-              </p>
-              {config.cabinetsWide < 2 && (
-                <p className="text-[11px] text-amber-700">
-                  Нужно ≥2 кабинета по ширине, чтобы разбить экран на полосы.
+          {/* Несколько контроллеров → стрипы (тикшорет). Power без изменений. */}
+          <div
+            className={`space-y-3 rounded-lg border-2 p-3 shadow-sm ${
+              screenControllers.length > 1
+                ? 'border-blue-500 bg-blue-50'
+                : 'border-blue-300 bg-blue-50/70'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900">
+                  Контроллеры / Controllers
                 </p>
-              )}
-            </div>
-          ) : (
-            <div
-              className={`space-y-3 rounded-lg border-2 p-3 shadow-sm ${
-                config.dualVx1000
-                  ? 'border-blue-500 bg-blue-50'
-                  : 'border-blue-300 bg-blue-50/70'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-slate-900">
-                    2× VX1000 / Два контроллера
-                  </p>
-                  <p className="mt-1 text-[11px] leading-snug text-slate-600">
-                    Только тикшорет/data: края → VX1, центр → VX2. Порты D1-1, D2-1… Электричество без изменений.
-                  </p>
-                </div>
+                <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                  Несколько аппаратов (разные модели) → назначение на стрипы.
+                  Нумерация data D1-1, D2-1… Электричество без изменений.
+                </p>
+              </div>
+              {canDualVx && (
                 <button
                   type="button"
                   role="switch"
                   aria-checked={Boolean(config.dualVx1000)}
-                  aria-label="2× VX1000 / два контроллера"
+                  aria-label="2× VX1000"
+                  title="Быстро: два VX1000"
                   onClick={() => applyDualVx1000(!config.dualVx1000)}
                   className={`relative inline-flex h-9 w-16 shrink-0 items-center rounded-full transition ${
                     config.dualVx1000 ? 'bg-blue-600' : 'bg-slate-300'
@@ -1430,52 +1472,118 @@ export default function Sidebar({
                     }`}
                   />
                 </button>
-              </div>
-              <p className="text-[11px] font-medium text-slate-700">
-                {config.dualVx1000
-                  ? 'Включено — два VX1000, data-порты D1-1 / D2-1 (power: P1, P2…)'
-                  : 'Выключено — один контроллер, обычная нумерация D1, P1'}
-              </p>
-
-              {config.dualVx1000 && (
-                <div className="space-y-2 rounded-md border border-blue-200 bg-white p-2.5">
-                  <p className="text-xs font-semibold text-slate-800">
-                    Назначение стрипов → Controller
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {(config.stripWidths ?? [config.cabinetsWide]).map((_, i) => {
-                      const ids = normalizeStripControllerIds(
-                        config.stripControllerIds,
-                        stripCount,
-                      )
-                      return (
-                        <label
-                          key={`ctrl-${i}`}
-                          className="block text-[11px] font-medium text-slate-700"
-                        >
-                          Strip {i + 1}
-                          <select
-                            className={`${inputClass} mt-0.5`}
-                            value={ids[i] ?? 1}
-                            onChange={(e) => {
-                              const ctrl =
-                                parseInt(e.target.value, 10) === 2 ? 2 : 1
-                              const next = [...ids]
-                              next[i] = ctrl
-                              update('stripControllerIds', next)
-                            }}
-                          >
-                            <option value={1}>Controller 1</option>
-                            <option value={2}>Controller 2</option>
-                          </select>
-                        </label>
-                      )
-                    })}
-                  </div>
-                </div>
               )}
             </div>
-          )}
+            {!canDualVx && (
+              <p className="text-[11px] text-amber-700">
+                Для нескольких контроллеров нужно ≥2 полосы (Strips).
+              </p>
+            )}
+            {canDualVx && (
+              <p className="text-[11px] font-medium text-slate-700">
+                {config.dualVx1000
+                  ? '2× VX1000 — быстрый режим'
+                  : screenControllers.length > 1
+                    ? `${screenControllers.length} аппарата — разные модели допустимы`
+                    : 'Один контроллер — обычная нумерация D1, P1'}
+              </p>
+            )}
+
+            <div className="space-y-2 rounded-md border border-blue-200 bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-800">Аппараты</p>
+                <button
+                  type="button"
+                  disabled={!canDualVx || screenControllers.length >= 8}
+                  className="rounded border border-blue-400 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-40"
+                  onClick={addControllerUnit}
+                >
+                  + Контроллер
+                </button>
+              </div>
+              <div className="space-y-2">
+                {screenControllers.map((unit) => (
+                  <div
+                    key={unit.id}
+                    className="flex flex-wrap items-center gap-2 rounded border border-slate-100 bg-slate-50 px-2 py-1.5"
+                  >
+                    <span className="text-[11px] font-bold text-slate-800">
+                      Ctrl {unit.id}
+                    </span>
+                    <select
+                      className={`${inputClass} min-w-0 flex-1`}
+                      value={unit.model}
+                      onChange={(e) =>
+                        setControllerUnitModel(
+                          unit.id,
+                          e.target.value as ControllerModel,
+                        )
+                      }
+                    >
+                      {CONTROLLER_MODELS.map((c) => (
+                        <option key={c} value={c}>
+                          {c} · {getControllerDevicePorts(c)} порт.
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-[10px] text-slate-500">
+                      {getControllerDeviceName(unit.model)}
+                    </span>
+                    {screenControllers.length > 1 && (
+                      <button
+                        type="button"
+                        className="text-[10px] font-medium text-red-600 underline"
+                        onClick={() => removeControllerUnit(unit.id)}
+                      >
+                        Удалить
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {canDualVx && screenControllers.length > 1 && (
+              <div className="space-y-2 rounded-md border border-blue-200 bg-white p-2.5">
+                <p className="text-xs font-semibold text-slate-800">
+                  Стрип → контроллер
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {(config.stripWidths ?? [config.cabinetsWide]).map((_, i) => {
+                    const ids = normalizeStripControllerIds(
+                      config.stripControllerIds,
+                      stripCount,
+                      screenControllers.map((u) => u.id),
+                    )
+                    return (
+                      <label
+                        key={`ctrl-strip-${i}`}
+                        className="block text-[11px] font-medium text-slate-700"
+                      >
+                        Strip {i + 1}
+                        <select
+                          className={`${inputClass} mt-0.5`}
+                          value={ids[i] ?? screenControllers[0]!.id}
+                          onChange={(e) => {
+                            const ctrl = parseInt(e.target.value, 10)
+                            const next = [...ids]
+                            next[i] = ctrl
+                            update('stripControllerIds', next)
+                          }}
+                        >
+                          {screenControllers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              Ctrl {u.id} · {getControllerDeviceName(u.model)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
         </section>
 
@@ -1767,7 +1875,7 @@ export default function Sidebar({
 
           <SectionTitle>Controller &amp; Cabling</SectionTitle>
 
-          <Field label="Controller Model">
+          <Field label="Controller Model (Ctrl 1 / основной)">
 
             <select
 

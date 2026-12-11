@@ -7,7 +7,15 @@ import {
 } from './types'
 import { buildAutoManualOverrides } from './lib/routingEngine'
 import { buildCombinedPackingList } from './lib/packingList'
-import { syncCabinetGridFromMeters, calcPixelsPerCabinet, normalizeStripWidths, generateCabinetGrid, canAppendToChainInStrip } from './lib/cabinetGrid'
+import {
+  syncCabinetGridFromMeters,
+  calcPixelsPerCabinet,
+  normalizeStripWidths,
+  generateCabinetGrid,
+  canAppendToChainInStrip,
+  normalizeScreenControllers,
+  isMultiControllerScreen,
+} from './lib/cabinetGrid'
 import { refreshStripPitchSnapshots, resolveAllStripPitches } from './lib/stripPitch'
 import { isRowMixActive, rowMixPixelsPerStrip, screenPixelsHighFromRowMix } from './lib/rowMix'
 import {
@@ -30,7 +38,10 @@ import {
   HIGH_PIXEL_SCREEN_THRESHOLD,
   needsHighPixelController,
 } from './lib/constants'
-import { assessControllerResolution } from './lib/controllerLimits'
+import {
+  assessControllerResolution,
+  assessMultiControllers,
+} from './lib/controllerLimits'
 import { isLargeGrid, fullRoutingKey } from './lib/screenConfigHash'
 import { useActiveRouting, useAllScreensRouting } from './hooks/useRoutingResults'
 import Sidebar from './components/Sidebar'
@@ -786,7 +797,7 @@ export default function App() {
   )
 
   const handleSetDataPortController = useCallback(
-    (portNumber: number, controllerId: 1 | 2) => {
+    (portNumber: number, controllerId: number) => {
       if (activeRouting.manualOverrides.dataPortControllers?.[portNumber] === controllerId) {
         return
       }
@@ -1584,13 +1595,29 @@ export default function App() {
     )
   })()
   const maxPixelsPerPort = getMaxPixelsPerDataPort(config.refreshRate)
-  const controllerAlert = assessControllerResolution({
-    model: config.controllerModel,
-    dualVx1000: config.dualVx1000,
-    refreshRate: config.refreshRate,
-    pixelsWide: screenPixelsWide,
-    pixelsHigh: screenPixelsHigh,
-  })
+  const screenControllers = useMemo(
+    () => normalizeScreenControllers(config),
+    [config],
+  )
+  const multiControllerAlerts = useMemo(
+    () =>
+      assessMultiControllers({
+        config,
+        dataChains: result?.dataChains ?? [],
+      }),
+    [config, result?.dataChains],
+  )
+  /** Один аппарат — классический алерт на весь экран; несколько — по каждому Ctrl */
+  const controllerAlert =
+    screenControllers.length <= 1
+      ? assessControllerResolution({
+          model: config.controllerModel,
+          dualVx1000: config.dualVx1000,
+          refreshRate: config.refreshRate,
+          pixelsWide: screenPixelsWide,
+          pixelsHigh: screenPixelsHigh,
+        })
+      : null
   const maxCabinetsPerPort =
     result != null
       ? getMaxCabinetsPerDataPort(config.refreshRate, result.summary.pixelsPerCabinet)
@@ -1787,6 +1814,52 @@ export default function App() {
             </div>
           )}
 
+          {multiControllerAlerts.hasProblem && screenControllers.length > 1 && (
+            <div
+              className="no-print shrink-0 border-b-4 border-red-950 bg-red-600 px-3 py-2 text-sm font-semibold leading-snug text-white sm:px-6"
+              role="alert"
+            >
+              <p className="font-bold">Проблемы по контроллерам / стрипам</p>
+              {multiControllerAlerts.units.map((unit) => {
+                if (
+                  !unit.resolution &&
+                  !unit.portsText &&
+                  unit.lineTexts.length === 0
+                ) {
+                  return null
+                }
+                const strips =
+                  unit.stripIndices.length > 0
+                    ? unit.stripIndices.map((i) => i + 1).join(', ')
+                    : '—'
+                return (
+                  <div key={unit.unit.id} className="mt-2 border-t border-red-400/50 pt-2">
+                    <p>
+                      Ctrl {unit.unit.id} · {unit.unit.model} · стрипы {strips} ·{' '}
+                      {unit.pixelsWide.toLocaleString()}×{unit.pixelsHigh.toLocaleString()}{' '}
+                      px · {unit.dataLines}/{unit.portCap} портов
+                    </p>
+                    {unit.portsText && <p className="mt-0.5">{unit.portsText}</p>}
+                    {unit.resolution?.outputText && (
+                      <p className="mt-0.5">{unit.resolution.outputText}</p>
+                    )}
+                    {unit.resolution?.inputText && (
+                      <p className="mt-0.5">{unit.resolution.inputText}</p>
+                    )}
+                    {unit.resolution?.suggestion && (
+                      <p className="mt-0.5 font-bold">{unit.resolution.suggestion}</p>
+                    )}
+                    {unit.lineTexts.map((t) => (
+                      <p key={t} className="mt-0.5">
+                        {t}
+                      </p>
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           <div className="print-only border-b border-slate-300 px-6 py-4">
             <h1 className="text-lg font-bold">
               LED Cable Mapping — {activeScreen.name} {config.wallWidthM}×{config.wallHeightM} m (
@@ -1876,7 +1949,9 @@ export default function App() {
                   pitchPreset={config.pitchPreset}
                   stripWidths={config.stripWidths}
                   stripHeights={config.stripHeights}
-                  dualVx1000={config.dualVx1000}
+                  dualVx1000={
+                    isMultiControllerScreen(config) || Boolean(config.dualVx1000)
+                  }
                   stripControllerIds={config.stripControllerIds}
                   dataPortControllers={manualOverrides.dataPortControllers}
                   onSetDataPortController={handleSetDataPortController}

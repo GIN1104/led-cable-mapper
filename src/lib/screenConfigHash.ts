@@ -37,6 +37,9 @@ export function screenRoutingKey(screen: ScreenConfig): string {
     (screen.stripWidths ?? []).join(','),
     (screen.stripHeights ?? []).join(','),
     screen.dualVx1000 ? 1 : 0,
+    (screen.controllers ?? [])
+      .map((c) => `${c.id}:${c.model}`)
+      .join(','),
     (screen.stripControllerIds ?? []).join(','),
     (screen.stripPitchConfigs ?? [])
       .map(

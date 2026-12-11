@@ -3,6 +3,7 @@ import type { CableScheduleEntry, ControllerModel, PackingListItem, PitchPresetI
 import {
   cabinetLabel,
   isRowActiveInStrip,
+  normalizeScreenControllers,
   normalizeStripControllerIds,
   normalizeStripHeights,
   normalizeStripWidths,
@@ -527,37 +528,37 @@ export function resolveCvtQtyForScreen(
   return Math.max(classic, dualQty)
 }
 
-/** Число data-линий на каждый VX (только при dual VX1000) */
+/** Число data-линий на каждый контроллер (мульти / dual VX) */
 export function dataLinesPerController(
   screen: ScreenConfig,
   result: RoutingResult,
 ): number[] | undefined {
   const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
-  if (!screen.dualVx1000 || stripWidths.length <= 1) return undefined
+  if (stripWidths.length <= 1) return undefined
+  const units = normalizeScreenControllers(screen)
+  if (units.length <= 1 && !screen.dualVx1000) return undefined
 
   const stripControllerIds = normalizeStripControllerIds(
     screen.stripControllerIds,
     stripWidths.length,
+    units.map((u) => u.id),
   )
 
   const counts = new Map<number, number>()
-  // Всегда учитываем оба VX, даже если на одном пока 0 линий
-  counts.set(1, 0)
-  counts.set(2, 0)
+  for (const u of units) counts.set(u.id, 0)
 
   for (const chain of result.dataChains) {
     if (chain.isBackup || chain.cabinets.length === 0) continue
     let cid: number
-    if (chain.controllerId === 1 || chain.controllerId === 2) {
+    if (chain.controllerId != null && counts.has(chain.controllerId)) {
       cid = chain.controllerId
     } else {
-      // fallback: по стрипу кабинетов линии
       const votes = new Map<number, number>()
       for (const cab of chain.cabinets) {
         const c = controllerForCol(cab.col, stripWidths, stripControllerIds)
         votes.set(c, (votes.get(c) ?? 0) + 1)
       }
-      let best = 1
+      let best = units[0]?.id ?? 1
       let bestN = 0
       for (const [id, n] of votes) {
         if (n > bestN) {
@@ -565,14 +566,14 @@ export function dataLinesPerController(
           bestN = n
         }
       }
-      cid = best === 2 ? 2 : 1
+      cid = best
     }
     counts.set(cid, (counts.get(cid) ?? 0) + 1)
   }
 
   const total = [...counts.values()].reduce((a, b) => a + b, 0)
   if (total === 0) return undefined
-  return [counts.get(1) ?? 0, counts.get(2) ?? 0]
+  return units.map((u) => counts.get(u.id) ?? 0)
 }
 
 /** MCTRL4K → CVT16, остальные контроллеры → CVT10 */

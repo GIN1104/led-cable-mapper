@@ -1,8 +1,23 @@
-import type { ControllerModel, RefreshRate } from '../types'
+import type {
+  ControllerModel,
+  DataChain,
+  RefreshRate,
+  ScreenConfig,
+  ScreenControllerUnit,
+} from '../types'
 import {
+  getMaxCabinetsPerDataPort,
+  getMaxPixelsPerDataPort,
   MAX_PIXELS_PER_DATA_PORT_50HZ,
   MAX_PIXELS_PER_DATA_PORT_60HZ,
 } from './constants'
+import {
+  normalizeScreenControllers,
+  normalizeStripControllerIds,
+  normalizeStripHeights,
+  normalizeStripWidths,
+} from './cabinetGrid'
+import { resolveStripPitch } from './stripPitch'
 
 /**
  * Лимиты входа и выхода аппарата.
@@ -324,3 +339,149 @@ export function assessControllerResolution(args: {
 
   return { outputText, inputText, suggestion }
 }
+
+export function getControllerDevicePorts(model: ControllerModel): number {
+  return deviceOf(model).ports
+}
+
+export function getControllerDeviceName(model: ControllerModel): string {
+  return deviceOf(model).name
+}
+
+/** Пиксельный прямоугольник полос, назначенных одному аппарату */
+export function stripGroupPixelBounds(
+  config: ScreenConfig,
+  stripIndices: number[],
+): { wide: number; high: number; totalPixels: number; cabinets: number } {
+  const widths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
+  const heights = normalizeStripHeights(
+    config.stripHeights,
+    widths.length,
+    config.cabinetsHigh,
+  )
+  let wide = 0
+  let high = 0
+  let cabinets = 0
+  for (const i of stripIndices) {
+    if (i < 0 || i >= widths.length) continue
+    const geo = resolveStripPitch(config, i)
+    const cols = widths[i] ?? 0
+    const rows = heights[i] ?? config.cabinetsHigh
+    wide += cols * geo.pixelsWide
+    high = Math.max(high, rows * geo.pixelsHigh)
+    cabinets += cols * rows
+  }
+  return { wide, high, totalPixels: wide * high, cabinets }
+}
+
+export interface ControllerUnitAlert {
+  unit: ScreenControllerUnit
+  stripIndices: number[]
+  pixelsWide: number
+  pixelsHigh: number
+  dataLines: number
+  portCap: number
+  maxPixelsPerPort: number
+  resolution: ControllerResolutionAlert | null
+  /** Линий data больше, чем портов на аппарате */
+  portsText: string | null
+  /** Перегруженные линии (пиксели / кабинеты) */
+  lineTexts: string[]
+}
+
+export interface MultiControllerAlerts {
+  units: ControllerUnitAlert[]
+  /** Есть хотя бы одна проблема */
+  hasProblem: boolean
+}
+
+/**
+ * Проверка каждого аппарата: резолюция полос, число портов, заполненность линий.
+ */
+export function assessMultiControllers(args: {
+  config: ScreenConfig
+  dataChains: DataChain[]
+}): MultiControllerAlerts {
+  const { config, dataChains } = args
+  const units = normalizeScreenControllers(config)
+  const widths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
+  const stripIds = normalizeStripControllerIds(
+    config.stripControllerIds,
+    widths.length,
+    units.map((u) => u.id),
+  )
+  const hz = config.refreshRate
+  const maxPx = getMaxPixelsPerDataPort(hz)
+
+  const mains = dataChains.filter((c) => !c.isBackup)
+  const result: ControllerUnitAlert[] = []
+
+  for (const unit of units) {
+    const stripIndices = stripIds
+      .map((id, i) => (id === unit.id ? i : -1))
+      .filter((i) => i >= 0)
+    const bounds = stripGroupPixelBounds(config, stripIndices)
+    const device = deviceOf(unit.model)
+    const unitChains = mains.filter((c) => {
+      if (c.controllerId != null) return c.controllerId === unit.id
+      // один аппарат — все линии его
+      return units.length === 1
+    })
+    const dataLines = unitChains.length
+    const resolution =
+      bounds.wide > 0 && bounds.high > 0
+        ? assessControllerResolution({
+            model: unit.model,
+            dualVx1000: false,
+            refreshRate: hz,
+            pixelsWide: bounds.wide,
+            pixelsHigh: bounds.high,
+          })
+        : null
+
+    const portsText =
+      dataLines > device.ports
+        ? `Ctrl ${unit.id} (${device.name}): ${dataLines} линий тикшорет > ${device.ports} портов аппарата.`
+        : null
+
+    const lineTexts: string[] = []
+    for (const chain of unitChains) {
+      const px = chain.totalPixels
+      const cabs = chain.cabinets.length
+      const ppc =
+        cabs > 0
+          ? Math.round(px / cabs)
+          : Math.max(1, Math.round(bounds.totalPixels / Math.max(1, bounds.cabinets)))
+      const maxCabs = getMaxCabinetsPerDataPort(hz, ppc)
+      const label = chain.displayId ?? `D${chain.portNumber}`
+      if (px > maxPx) {
+        lineTexts.push(
+          `Ctrl ${unit.id} ${label}: ${px.toLocaleString()} px > лимит ${maxPx.toLocaleString()} @ ${hz} Гц.`,
+        )
+      } else if (cabs > maxCabs) {
+        lineTexts.push(
+          `Ctrl ${unit.id} ${label}: ${cabs} cab > макс ${maxCabs} на порт @ ${hz} Гц.`,
+        )
+      }
+    }
+
+    result.push({
+      unit,
+      stripIndices,
+      pixelsWide: bounds.wide,
+      pixelsHigh: bounds.high,
+      dataLines,
+      portCap: device.ports,
+      maxPixelsPerPort: maxPx,
+      resolution,
+      portsText,
+      lineTexts,
+    })
+  }
+
+  const hasProblem = result.some(
+    (u) => u.resolution != null || u.portsText != null || u.lineTexts.length > 0,
+  )
+  return { units: result, hasProblem }
+}
+

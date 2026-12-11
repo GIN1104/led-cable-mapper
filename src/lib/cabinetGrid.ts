@@ -1,4 +1,11 @@
-import type { Cabinet, ChainStartEdge, LineDirection, PitchPresetId, ScreenConfig } from '../types'
+import type {
+  Cabinet,
+  ChainStartEdge,
+  LineDirection,
+  PitchPresetId,
+  ScreenConfig,
+  ScreenControllerUnit,
+} from '../types'
 import { createScreen } from '../types'
 import { getPitchPreset } from './pitchPresets'
 import { normalizeStripPitchConfigs, resolveStripPitch } from './stripPitch'
@@ -432,28 +439,72 @@ export function sameStripCol(
 }
 
 /**
- * Назначение стрипов на VX1000: края → 1, центр → 2.
+ * Назначение стрипов на контроллеры: края → 1, центр → 2 (если есть).
  * Пример: 3 полосы → [1, 2, 1]; 2 полосы → [1, 2].
  */
-export function defaultStripControllerIds(stripCount: number): number[] {
+export function defaultStripControllerIds(
+  stripCount: number,
+  controllerIds: number[] = [1, 2],
+): number[] {
   const n = Math.max(1, Math.floor(stripCount) || 1)
-  if (n === 1) return [1]
-  if (n === 2) return [1, 2]
-  return Array.from({ length: n }, (_, i) => (i === 0 || i === n - 1 ? 1 : 2))
+  const ids = controllerIds.length > 0 ? controllerIds : [1]
+  const primary = ids[0] ?? 1
+  const secondary = ids[1] ?? primary
+  if (n === 1) return [primary]
+  if (n === 2) return [primary, secondary]
+  return Array.from({ length: n }, (_, i) =>
+    i === 0 || i === n - 1 ? primary : secondary,
+  )
 }
 
-/** Нормализует stripControllerIds под число полос (1|2). */
+/** Нормализует stripControllerIds под число полос и список id аппаратов. */
 export function normalizeStripControllerIds(
   ids: number[] | undefined,
   stripCount: number,
+  allowedControllerIds: number[] = [1, 2],
 ): number[] {
   const n = Math.max(1, stripCount)
-  const fallback = defaultStripControllerIds(n)
+  const allowed = allowedControllerIds.length > 0 ? allowedControllerIds : [1]
+  const allowedSet = new Set(allowed)
+  const fallback = defaultStripControllerIds(n, allowed)
   if (!ids || ids.length === 0) return fallback
   return Array.from({ length: n }, (_, i) => {
-    const v = ids[i] ?? fallback[i] ?? 1
-    return v === 2 ? 2 : 1
+    const v = Math.floor(Number(ids[i])) || fallback[i] || allowed[0]!
+    return allowedSet.has(v) ? v : fallback[i] ?? allowed[0]!
   })
+}
+
+/** Аппараты экрана: из controllers или из controllerModel / dualVx1000 */
+export function normalizeScreenControllers(
+  config: Pick<ScreenConfig, 'controllerModel' | 'dualVx1000' | 'controllers'>,
+): ScreenControllerUnit[] {
+  const raw = config.controllers
+  if (raw && raw.length > 0) {
+    const seen = new Set<number>()
+    const units: ScreenControllerUnit[] = []
+    for (const unit of raw) {
+      const id = Math.max(1, Math.floor(Number(unit.id)) || 1)
+      if (seen.has(id)) continue
+      seen.add(id)
+      units.push({
+        id,
+        model: unit.model || config.controllerModel || 'NovaStar VX1000',
+      })
+    }
+    if (units.length > 0) return units.sort((a, b) => a.id - b.id)
+  }
+  if (config.dualVx1000) {
+    return [
+      { id: 1, model: 'NovaStar VX1000' },
+      { id: 2, model: 'NovaStar VX1000' },
+    ]
+  }
+  return [{ id: 1, model: config.controllerModel || 'NovaStar VX1000' }]
+}
+
+/** Несколько аппаратов (разные или 2× VX) — нумерация D1-1 / D2-1 */
+export function isMultiControllerScreen(config: ScreenConfig): boolean {
+  return normalizeScreenControllers(config).length > 1
 }
 
 /**
@@ -510,10 +561,15 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
   )
   let anyStripMix = stripRowMixBands.some((b) => isStripRowMixActive(b))
 
-  const dualVx1000 = working.dualVx1000 ?? false
+  const controllers = normalizeScreenControllers(working)
+  const dualVx1000 =
+    controllers.length === 2 &&
+    controllers.every((c) => c.model === 'NovaStar VX1000')
+  const controllerModel = controllers[0]?.model ?? working.controllerModel
   const stripControllerIds = normalizeStripControllerIds(
     working.stripControllerIds,
     stripWidths.length,
+    controllers.map((c) => c.id),
   )
   const stripPitchConfigs = normalizeStripPitchConfigs(
     working.stripPitchConfigs,
@@ -640,6 +696,14 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
       )
     })
   const dualSame = dualVx1000 === (config.dualVx1000 ?? false)
+  const prevControllers = normalizeScreenControllers(config)
+  const controllersSame =
+    controllers.length === prevControllers.length &&
+    controllers.every(
+      (c, i) =>
+        c.id === prevControllers[i]?.id && c.model === prevControllers[i]?.model,
+    )
+  const modelSame = controllerModel === config.controllerModel
   const prevStripMix = normalizeStripRowMixBands(
     config.stripRowMixBands,
     stripWidths.length,
@@ -667,12 +731,15 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     idsSame &&
     pitchSame &&
     dualSame &&
+    controllersSame &&
+    modelSame &&
     mixSame &&
     config.dualVx1000 !== undefined &&
     config.stripControllerIds !== undefined &&
     config.stripPitchConfigs !== undefined &&
     config.stripHeights !== undefined &&
-    config.stripRowMixBands !== undefined
+    config.stripRowMixBands !== undefined &&
+    config.controllers !== undefined
   ) {
     return config
   }
@@ -684,6 +751,8 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     stripWidths,
     stripHeights,
     dualVx1000,
+    controllerModel,
+    controllers,
     stripControllerIds,
     stripPitchConfigs,
     stripRowMixBands,

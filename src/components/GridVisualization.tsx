@@ -99,13 +99,13 @@ interface GridVisualizationProps {
   stripWidths?: number[]
   /** Высота полос в рядах (сверху); меньше cabinetsHigh — нижние ряды empty */
   stripHeights?: number[]
-  /** Два VX1000 — подсказки UI / лейблы D1-1 */
+  /** Несколько контроллеров — подсказки UI / лейблы D1-1 */
   dualVx1000?: boolean
-  /** Назначение стрипов на VX (1|2) — для будущих подсказок */
+  /** Назначение стрипов на контроллер (id аппарата) */
   stripControllerIds?: number[]
-  /** Ручной VX для data-порта в manual mode */
+  /** Ручной контроллер для data-порта в manual mode */
   dataPortControllers?: Record<number, number>
-  onSetDataPortController?: (port: number, controllerId: 1 | 2) => void
+  onSetDataPortController?: (port: number, controllerId: number) => void
   /** Ручные индексы цвета палитры (0-based) для линий */
   lineColorOverrides?: Record<number, number>
   onSetLineColor?: (lineId: number, colorIndex: number) => void
@@ -686,6 +686,7 @@ export default memo(function GridVisualization({
   stripWidths: stripWidthsProp,
   stripHeights: stripHeightsProp,
   dualVx1000 = false,
+  stripControllerIds: stripControllerIdsProp,
   dataPortControllers,
   onSetDataPortController,
   lineColorOverrides,
@@ -990,11 +991,24 @@ export default memo(function GridVisualization({
     return map
   }, [isData, dataChains])
 
+  const multiControllerIds = useMemo(() => {
+    const fromStrips = [...new Set(stripControllerIdsProp ?? [])].filter(
+      (id) => Number.isFinite(id) && id >= 1,
+    )
+    if (fromStrips.length > 0) return fromStrips.sort((a, b) => a - b)
+    return [1, 2]
+  }, [stripControllerIdsProp])
+
   const dualVxPreviewLabels = useMemo(() => {
     if (!isData || !dualVx1000 || stripWidths.length <= 1 || !manualMode) {
       return new Map<number, string>()
     }
-    return previewDualVxLineLabels(dataChains, dataPortControllers, prefix)
+    return previewDualVxLineLabels(
+      dataChains,
+      dataPortControllers,
+      prefix,
+      multiControllerIds,
+    )
   }, [
     isData,
     dualVx1000,
@@ -1003,6 +1017,7 @@ export default memo(function GridVisualization({
     dataChains,
     dataPortControllers,
     prefix,
+    multiControllerIds,
   ])
 
   const formatLineId = useCallback(
@@ -1039,10 +1054,7 @@ export default memo(function GridVisualization({
         if (chain?.displayId) {
           return chain.displayId.replace(/b$/i, '')
         }
-        if (
-          (chain?.controllerId === 1 || chain?.controllerId === 2) &&
-          chain.localNumber != null
-        ) {
+        if (chain?.controllerId != null && chain.localNumber != null) {
           return `${chain.controllerId}-${chain.localNumber}`
         }
       }
@@ -1259,8 +1271,8 @@ export default memo(function GridVisualization({
   const [selectedLabels, setSelectedLabels] = useState<Set<string>>(new Set())
   const [activeValue, setActiveValue] = useState(1)
   const [editMode, setEditMode] = useState<ManualEditMode>('assign')
-  /** Контекст VX1/VX2 для выбора и создания линий D1-x / D2-x */
-  const [manualVxContext, setManualVxContext] = useState<1 | 2>(1)
+  /** Контекст Ctrl N для выбора и создания линий D1-x / D2-x */
+  const [manualVxContext, setManualVxContext] = useState(1)
   const manualKeyboardRef = useRef<HTMLDivElement>(null)
   /** Синхронный «кончик» линии для стрелок — без ожидания React state */
   const paintTipRef = useRef<string | null>(null)
@@ -1290,33 +1302,48 @@ export default memo(function GridVisualization({
     isData && dualVx1000 && stripWidths.length > 1 && manualMode
 
   const activePortController = useMemo(() => {
-    if (!canDualVxManual) return 1 as const
+    const fallback = multiControllerIds[0] ?? 1
+    if (!canDualVxManual) return fallback
     const manual = dataPortControllers?.[activeValue]
-    if (manual === 1 || manual === 2) return manual
+    if (manual != null && multiControllerIds.includes(manual)) return manual
     const chain = dataChains.find(
       (c) => c.portNumber === activeValue && !c.isBackup,
     )
-    if (chain?.controllerId === 1 || chain?.controllerId === 2) {
+    if (chain?.controllerId != null && multiControllerIds.includes(chain.controllerId)) {
       return chain.controllerId
     }
-    return 1 as const
-  }, [canDualVxManual, dataPortControllers, activeValue, dataChains])
+    return fallback
+  }, [
+    canDualVxManual,
+    dataPortControllers,
+    activeValue,
+    dataChains,
+    multiControllerIds,
+  ])
 
   const autoControllerHint = useMemo(() => {
     if (!canDualVxManual) return null
     const manual = dataPortControllers?.[activeValue]
-    if (manual === 1 || manual === 2) return `вручную: VX${manual}`
+    if (manual != null && multiControllerIds.includes(manual)) {
+      return `вручную: Ctrl ${manual}`
+    }
     const chain = dataChains.find(
       (c) => c.portNumber === activeValue && !c.isBackup,
     )
     if (!chain || chain.cabinets.length === 0) {
       return 'авто по стрипу при первом клике'
     }
-    if (chain.controllerId === 1 || chain.controllerId === 2) {
-      return `авто: VX${chain.controllerId}`
+    if (chain.controllerId != null && multiControllerIds.includes(chain.controllerId)) {
+      return `авто: Ctrl ${chain.controllerId}`
     }
     return null
-  }, [canDualVxManual, dataChains, activeValue, dataPortControllers])
+  }, [
+    canDualVxManual,
+    dataChains,
+    activeValue,
+    dataPortControllers,
+    multiControllerIds,
+  ])
 
   useEffect(() => {
     if (canDualVxManual) setManualVxContext(activePortController)
@@ -1500,7 +1527,7 @@ export default memo(function GridVisualization({
   ])
 
   const handleNewLineForVx = useCallback(
-    (cid: 1 | 2 = manualVxContext) => {
+    (cid: number = manualVxContext) => {
       const used = new Set([
         ...valueNumbers,
         ...Object.values(manualAssignments),
@@ -1521,7 +1548,7 @@ export default memo(function GridVisualization({
   )
 
   const handleSelectVx = useCallback(
-    (cid: 1 | 2) => {
+    (cid: number) => {
       setManualVxContext(cid)
       const portsOnVx = [...dualVxPreviewLabels.entries()]
         .filter(([, label]) => label.startsWith(`${prefix}${cid}-`))
@@ -2076,12 +2103,12 @@ export default memo(function GridVisualization({
             <div className="space-y-1.5">
               {headerBaseLine && <div>{headerBaseLine}</div>}
               <div className="text-[10px] font-bold uppercase tracking-wide text-blue-800/70 sm:text-[11px]">
-                2× VX1000
+                Controllers / Контроллеры
               </div>
               {dualVxBreakdown.map(({ controllerId, mainLabels, backupLabels }) => (
                 <div key={controllerId} className="leading-snug">
                   <span className="text-blue-900">
-                    VX1000 #{controllerId}: {mainLabels.length}{' '}
+                    Ctrl {controllerId}: {mainLabels.length}{' '}
                     {mainLabels.length === 1 ? 'линия' : mainLabels.length < 5 ? 'линии' : 'линий'}
                   </span>
                   {' — '}
@@ -2213,7 +2240,7 @@ export default memo(function GridVisualization({
             {canDualVxManual && onSetDataPortController && (
               <>
                 <span className="mx-0.5 text-amber-700">|</span>
-                {([1, 2] as const).map((cid) => (
+                {multiControllerIds.map((cid) => (
                   <button
                     key={`vx-${cid}`}
                     type="button"
@@ -2224,7 +2251,7 @@ export default memo(function GridVisualization({
                         : 'bg-white text-amber-900 ring-1 ring-amber-300'
                     }`}
                   >
-                    VX{cid}
+                    Ctrl{cid}
                   </button>
                 ))}
               </>

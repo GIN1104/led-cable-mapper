@@ -208,12 +208,19 @@ export interface ScreenConfig {
   /**
    * Два NovaStar VX1000: стрипы делятся между контроллерами (только data/тикшорет).
    * Нумерация data-портов вида 1-1, 2-1. Power / электричество не зависит от режима.
+   * При controllers.length > 1 тоже включается мульти-нумерация (в т.ч. разные модели).
    */
   dualVx1000: boolean
 
   /**
-   * Какой VX1000 обслуживает стрип для data (1 или 2). Длина = число полос.
-   * Имеет смысл при dualVx1000 && stripWidths.length > 1.
+   * Аппараты экрана (могут быть разные модели).
+   * Пусто/undefined — выводится из controllerModel (+ второй VX1000 при dualVx1000).
+   */
+  controllers?: ScreenControllerUnit[]
+
+  /**
+   * Какой аппарат обслуживает стрип для data (id из controllers). Длина = число полос.
+   * Имеет смысл при нескольких контроллерах / dualVx1000 && stripWidths.length > 1.
    */
   stripControllerIds: number[]
 
@@ -241,6 +248,12 @@ export interface ScreenConfig {
 }
 
 
+
+/** Один аппарат на экране (модель + номер для D1-… / D2-…) */
+export interface ScreenControllerUnit {
+  id: number
+  model: ControllerModel
+}
 
 /** Полоса микса рядов (линии Big или Small) */
 export interface RowMixBand {
@@ -603,6 +616,8 @@ const DEFAULT_SCREEN_FIELDS: Omit<ScreenConfig, 'id' | 'name' | 'emptyCabinets'>
 
   dualVx1000: false,
 
+  controllers: [{ id: 1, model: 'NovaStar VX1000' }],
+
   stripControllerIds: [1],
 
   stripPitchConfigs: [{ kind: 'inherit' }],
@@ -647,6 +662,12 @@ export function createScreen(
 
     // Обратная совместимость: старые конфиги без dual-полей
     dualVx1000: partial?.dualVx1000 ?? DEFAULT_SCREEN_FIELDS.dualVx1000,
+
+    controllers:
+      partial?.controllers ??
+      (partial?.controllerModel
+        ? [{ id: 1, model: partial.controllerModel }]
+        : DEFAULT_SCREEN_FIELDS.controllers),
 
     stripControllerIds:
       partial?.stripControllerIds ?? DEFAULT_SCREEN_FIELDS.stripControllerIds,

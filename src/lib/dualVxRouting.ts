@@ -1,5 +1,7 @@
 import type { DataChain, ScreenConfig } from '../types'
 import {
+  isMultiControllerScreen,
+  normalizeScreenControllers,
   normalizeStripControllerIds,
   normalizeStripWidths,
   stripColumnRanges,
@@ -13,34 +15,36 @@ export function colFromCabinetLabel(label: string): number | null {
   return Number.isFinite(n) && n >= 1 ? n - 1 : null
 }
 
-/** Какой VX1000 обслуживает колонку по настройке стрипов */
+/** Какой контроллер обслуживает колонку по настройке стрипов */
 export function controllerForCol(
   col: number,
   stripWidths: number[],
   stripControllerIds: number[],
 ): number {
+  const primary = stripControllerIds[0] ?? 1
   for (const { startCol, endCol, index } of stripColumnRanges(stripWidths)) {
     if (col >= startCol && col < endCol) {
-      const id = stripControllerIds[index] ?? 1
-      return id === 2 ? 2 : 1
+      return stripControllerIds[index] ?? primary
     }
   }
-  return 1
+  return primary
 }
 
-/** VX по метке кабинета и конфигу экрана */
+/** Контроллер по метке кабинета и конфигу экрана */
 export function inferControllerFromLabel(label: string, config: ScreenConfig): number {
   const col = colFromCabinetLabel(label)
   if (col == null) return 1
   const stripWidths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
+  const units = normalizeScreenControllers(config)
   const stripControllerIds = normalizeStripControllerIds(
     config.stripControllerIds,
     stripWidths.length,
+    units.map((u) => u.id),
   )
   return controllerForCol(col, stripWidths, stripControllerIds)
 }
 
-/** Авто: по большинству кабинетов линии на каком стрипе / VX */
+/** Авто: по большинству кабинетов линии на каком стрипе / контроллере */
 export function inferControllerForPort(
   chain: DataChain,
   stripWidths: number[],
@@ -55,7 +59,7 @@ export function inferControllerForPort(
     const col = colFromCabinetLabel(chain.cabinets[0].label)
     if (col != null) return controllerForCol(col, stripWidths, stripControllerIds)
   }
-  let best = 1
+  let best = stripControllerIds[0] ?? 1
   let max = 0
   for (const [cid, count] of votes) {
     if (count > max) {
@@ -66,33 +70,61 @@ export function inferControllerForPort(
   return best
 }
 
-/** Нумерация D1-1 / D2-1 для data-линий при 2× VX1000 */
+function resolvePortControllerId(
+  portNumber: number,
+  chain: DataChain | undefined,
+  stripWidths: number[],
+  stripControllerIds: number[],
+  manualControllers: Record<number, number> | undefined,
+  allowed: Set<number>,
+): number {
+  const manual = manualControllers?.[portNumber]
+  if (manual != null && allowed.has(manual)) return manual
+  if (chain?.controllerId != null && allowed.has(chain.controllerId)) {
+    return chain.controllerId
+  }
+  if (chain) {
+    const inferred = inferControllerForPort(chain, stripWidths, stripControllerIds)
+    if (allowed.has(inferred)) return inferred
+  }
+  return stripControllerIds[0] ?? [...allowed][0] ?? 1
+}
+
+/**
+ * Нумерация D1-1 / D2-1… для data-линий при нескольких контроллерах
+ * (2× VX1000 или разные модели на стрипах).
+ */
 export function enrichDataChainsWithDualVx(
   chains: DataChain[],
   config: ScreenConfig,
   manualControllers?: Record<number, number>,
 ): DataChain[] {
   const stripWidths = normalizeStripWidths(config.stripWidths, config.cabinetsWide)
-  if (!config.dualVx1000 || stripWidths.length <= 1) return chains
+  if (!isMultiControllerScreen(config) || stripWidths.length <= 1) return chains
 
+  const units = normalizeScreenControllers(config)
+  const allowed = new Set(units.map((u) => u.id))
   const stripControllerIds = normalizeStripControllerIds(
     config.stripControllerIds,
     stripWidths.length,
+    units.map((u) => u.id),
   )
 
   const mains = chains.filter((c) => !c.isBackup)
   const portController = new Map<number, number>()
 
   for (const chain of mains) {
-    const manual = manualControllers?.[chain.portNumber]
-    if (manual === 1 || manual === 2) {
-      portController.set(chain.portNumber, manual)
-    } else {
-      portController.set(
+    portController.set(
+      chain.portNumber,
+      resolvePortControllerId(
         chain.portNumber,
-        inferControllerForPort(chain, stripWidths, stripControllerIds),
-      )
-    }
+        chain,
+        stripWidths,
+        stripControllerIds,
+        manualControllers,
+        allowed,
+      ),
+    )
   }
 
   const localCounters = new Map<number, number>()
@@ -102,7 +134,7 @@ export function enrichDataChainsWithDualVx(
   >()
 
   for (const chain of [...mains].sort((a, b) => a.portNumber - b.portNumber)) {
-    const controllerId = portController.get(chain.portNumber) ?? 1
+    const controllerId = portController.get(chain.portNumber) ?? units[0]!.id
     const localNumber = (localCounters.get(controllerId) ?? 0) + 1
     localCounters.set(controllerId, localNumber)
     meta.set(chain.portNumber, {
@@ -129,7 +161,7 @@ export function enrichDataChainsWithDualVx(
   })
 }
 
-/** Перенумерация data-порта: перенести ручной VX */
+/** Перенумерация data-порта: перенести ручной контроллер */
 export function remapDataPortControllers(
   controllers: Record<number, number> | undefined,
   from: number,
@@ -150,11 +182,12 @@ export function remapDataPortControllers(
   return next
 }
 
-/** Подписи D1-1 / D2-3 для ручной схемы (в т.ч. пустые линии с ручным VX) */
+/** Подписи D1-1 / D2-3 для ручной схемы (в т.ч. пустые линии с ручным контроллером) */
 export function previewDualVxLineLabels(
   chains: DataChain[],
   manualControllers: Record<number, number> | undefined,
   prefix = 'D',
+  allowedControllerIds: number[] = [1, 2],
 ): Map<number, string> {
   const mains = chains.filter((c) => !c.isBackup)
   const allPorts = new Set<number>()
@@ -163,26 +196,29 @@ export function previewDualVxLineLabels(
     allPorts.add(Number(p))
   }
 
+  const allowed = new Set(
+    allowedControllerIds.length > 0 ? allowedControllerIds : [1, 2],
+  )
   const portController = new Map<number, number>()
   for (const chain of mains) {
     const manual = manualControllers?.[chain.portNumber]
-    if (manual === 1 || manual === 2) {
+    if (manual != null && allowed.has(manual)) {
       portController.set(chain.portNumber, manual)
-    } else if (chain.controllerId === 1 || chain.controllerId === 2) {
+    } else if (chain.controllerId != null && allowed.has(chain.controllerId)) {
       portController.set(chain.portNumber, chain.controllerId)
     } else {
-      portController.set(chain.portNumber, 1)
+      portController.set(chain.portNumber, [...allowed][0] ?? 1)
     }
   }
   for (const [p, c] of Object.entries(manualControllers ?? {})) {
     const port = Number(p)
-    if (c === 1 || c === 2) portController.set(port, c)
+    if (allowed.has(c)) portController.set(port, c)
   }
 
   const localCounters = new Map<number, number>()
   const labels = new Map<number, string>()
   for (const port of [...allPorts].sort((a, b) => a - b)) {
-    const cid = portController.get(port) ?? 1
+    const cid = portController.get(port) ?? [...allowed][0] ?? 1
     const local = (localCounters.get(cid) ?? 0) + 1
     localCounters.set(cid, local)
     labels.set(port, `${prefix}${cid}-${local}`)
@@ -196,9 +232,15 @@ export function nextDualVxLocalNumber(
   chains: DataChain[],
   manualControllers: Record<number, number> | undefined,
   prefix = 'D',
+  allowedControllerIds?: number[],
 ): number {
   let max = 0
-  for (const label of previewDualVxLineLabels(chains, manualControllers, prefix).values()) {
+  for (const label of previewDualVxLineLabels(
+    chains,
+    manualControllers,
+    prefix,
+    allowedControllerIds,
+  ).values()) {
     const m = new RegExp(`^${prefix}${controllerId}-(\\d+)$`).exec(label)
     if (m) max = Math.max(max, Number(m[1]))
   }
