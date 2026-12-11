@@ -13,6 +13,7 @@ import {
   publishEventWorkbookEditLink,
   schemeFilesToEmbedded,
   sendAllSchemes,
+  sendDriveLinkOnly,
   type TripScreenCaptureTarget,
 } from '../lib/tripUpload'
 
@@ -37,7 +38,7 @@ export default function EventPackExportButtons({
   activeScreenId = '',
   onActivateScreen,
 }: EventPackExportButtonsProps) {
-  const [busy, setBusy] = useState<'excel' | 'drive' | 'trip' | null>(null)
+  const [busy, setBusy] = useState<'excel' | 'drive' | 'trip' | 'link' | null>(null)
 
   const captureEveryScreen = async () => {
     if (screens.length > 0 && activeScreenId && onActivateScreen) {
@@ -69,6 +70,36 @@ export default function EventPackExportButtons({
       window.alert(
         error instanceof Error ? error.message : 'Не удалось сохранить файл',
       )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const sendLinkOnly = async () => {
+    if (busy || !tripBridge) return
+    setBusy('link')
+    try {
+      const screenCapture =
+        screens.length > 0 && activeScreenId && onActivateScreen
+          ? {
+              screens,
+              activeScreenId,
+              activateScreen: onActivateScreen,
+            }
+          : undefined
+      const { editLink } = await sendDriveLinkOnly(
+        tripBridge,
+        state,
+        state.meta.eventName || tripBridge.title,
+        screenCapture,
+      )
+      const open = window.confirm(
+        `В скрипт ушла только ссылка, без картинок.\n${editLink}\n\nОткрыть карточку выезда?`,
+      )
+      if (open) openReturnTripCard(tripBridge)
+    } catch (error) {
+      if (error instanceof Error && (error.message === 'cancelled' || error.message === 'redirecting')) return
+      window.alert(error instanceof Error ? error.message : 'Не удалось отправить ссылку')
     } finally {
       setBusy(null)
     }
@@ -112,6 +143,7 @@ export default function EventPackExportButtons({
   const excelClass = `touch-manipulation rounded-lg border border-emerald-300 bg-white font-medium text-emerald-900 shadow-sm transition hover:bg-emerald-50 disabled:opacity-60 ${pad}`
   const driveClass = `touch-manipulation rounded-lg border border-sky-300 bg-sky-50 font-medium text-sky-900 shadow-sm transition hover:bg-sky-100 disabled:opacity-60 ${pad}`
   const tripClass = `touch-manipulation rounded-lg border border-violet-400 bg-violet-700 font-semibold text-white shadow-sm transition hover:bg-violet-800 disabled:opacity-60 ${pad}`
+  const linkClass = `touch-manipulation rounded-lg border border-violet-300 bg-white font-semibold text-violet-900 shadow-sm transition hover:bg-violet-50 disabled:opacity-60 ${pad}`
 
   return (
     <>
@@ -141,6 +173,7 @@ export default function EventPackExportButtons({
         {busy === 'drive' ? 'Google Drive…' : 'Google Drive'}
       </button>
       {tripBridge && (
+        <>
         <button
           type="button"
           disabled={busy != null}
@@ -154,6 +187,20 @@ export default function EventPackExportButtons({
         >
           {busy === 'trip' ? 'Отправка…' : 'Отправить все схемы'}
         </button>
+        <button
+          type="button"
+          disabled={busy != null}
+          className={linkClass}
+          title="В скрипт только ссылка на Google Drive, без картинок схем"
+          onClick={(event) => {
+            if (stopPropagation) event.stopPropagation()
+            beginDriveSignIn()
+            void sendLinkOnly()
+          }}
+        >
+          {busy === 'link' ? 'Ссылка…' : 'Только ссылка'}
+        </button>
+        </>
       )}
     </>
   )

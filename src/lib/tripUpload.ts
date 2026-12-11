@@ -657,6 +657,76 @@ export async function publishEventWorkbookEditLink(
   return uploadSpreadsheetEditLink(blob, getDriveSheetFilename(state.meta))
 }
 
+/**
+ * В скрипт уходит только ссылка на таблицу. Картинок схем в запросе нет.
+ */
+export function driveLinkOnlyPayload(
+  bridge: TripBridge,
+  editLink: string,
+): {
+  action: 'uploadSchemeImages'
+  trip_id: string
+  upload_token: string
+  files: []
+  schemeLinks: string
+  meta: { source: string; title?: string; types?: string }
+} {
+  return {
+    action: 'uploadSchemeImages',
+    trip_id: bridge.tripId,
+    upload_token: bridge.uploadToken,
+    files: [],
+    schemeLinks: editLink,
+    meta: {
+      source: 'led-cable-mapper',
+      title: bridge.title || undefined,
+      types: bridge.types || undefined,
+    },
+  }
+}
+
+export async function sendDriveLinkOnly(
+  bridge: TripBridge,
+  state: EquipmentListState,
+  eventName?: string,
+  screenCapture?: {
+    screens: TripScreenCaptureTarget[]
+    activeScreenId: string
+    activateScreen: (id: string) => void
+    onProgress?: (message: string) => void
+  },
+  onStatus?: (message: string) => void,
+): Promise<{ editLink: string }> {
+  if (!bridge.uploadUrl || !bridge.uploadToken || !bridge.tripId) {
+    throw new Error('Нет данных выезда (upload_url / token / trip_id)')
+  }
+  onStatus?.('Сборка таблицы на Google Drive…')
+  const name = eventName || state.meta.eventName
+  const schemeFiles = screenCapture
+    ? await collectSchemePngFilesForScreens(
+        screenCapture.screens,
+        screenCapture.activeScreenId,
+        screenCapture.activateScreen,
+        name,
+        screenCapture.onProgress ?? onStatus,
+      )
+    : await collectSchemePngFiles(name)
+  const editLink = await publishEventWorkbookEditLink(state, schemeFiles)
+  if (!/^https:\/\/docs\.google\.com\/spreadsheets\//.test(editLink)) {
+    throw new Error('Google Drive вернул не ссылку на таблицу')
+  }
+  onStatus?.('Ссылка в скрипт, без картинок…')
+  const result = await postSchemeForm(bridge.uploadUrl, driveLinkOnlyPayload(bridge, editLink))
+  if (!result?.ok) {
+    const message = formatUploadError(
+      [result?.error, result?.detail].filter(Boolean).join(': '),
+      'Скрипт не принял ссылку',
+    )
+    throw new Error(`${message}\nСсылка на Excel:\n${editLink}`)
+  }
+  return { editLink }
+}
+
 const SHEETS_LINK = /^https:\/\/docs\.google\.com\/spreadsheets\//
 
 function sheetsLinks(urls: string[] | undefined): string[] {

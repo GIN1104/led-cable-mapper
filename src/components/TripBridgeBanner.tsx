@@ -13,6 +13,7 @@ import {
   flattenTripPackFiles,
   describeTripSendResult,
   sendAllSchemes,
+  sendDriveLinkOnly,
   type TripScreenCaptureTarget,
 } from '../lib/tripUpload'
 import { beginDriveSignIn } from '../lib/googleDrive'
@@ -38,7 +39,7 @@ export default function TripBridgeBanner({
   onActivateScreen,
   onDetach,
 }: TripBridgeBannerProps) {
-  const [busy, setBusy] = useState<'send' | 'diag' | 'local' | null>(null)
+  const [busy, setBusy] = useState<'send' | 'link' | 'diag' | 'local' | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [editLink, setEditLink] = useState<string | null>(null)
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -103,6 +104,42 @@ export default function TripBridgeBanner({
       setStatus(message)
       window.alert(message)
       console.error('[TripUpload DIAG]', error)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const sendLinkOnly = async () => {
+    if (busy) return
+    if (!equipmentList) {
+      window.alert('Нет списка оборудования — ссылку на таблицу собрать не из чего.')
+      return
+    }
+    setBusy('link')
+    setStatus('Ссылка на Google Drive…')
+    setEditLink(null)
+    try {
+      const { editLink } = await sendDriveLinkOnly(
+        bridge,
+        equipmentList,
+        eventName || bridge.title,
+        screenCapture,
+        setStatus,
+      )
+      setEditLink(editLink)
+      setStatus('В скрипт ушла только ссылка, без картинок.')
+      const open = window.confirm(
+        `В скрипт ушла только ссылка, без картинок.\n${editLink}\n\nОткрыть карточку выезда?`,
+      )
+      if (open) openReturnTripCard(bridge)
+    } catch (error) {
+      if (error instanceof Error && (error.message === 'cancelled' || error.message === 'redirecting')) {
+        setStatus(null)
+        return
+      }
+      const message = error instanceof Error ? error.message : 'Не удалось отправить ссылку'
+      setStatus(message)
+      window.alert(message)
     } finally {
       setBusy(null)
     }
@@ -208,6 +245,18 @@ export default function TripBridgeBanner({
             className={`${actionClass} border-violet-400 bg-violet-700 text-white shadow-sm hover:bg-violet-800`}
           >
             {busy === 'send' ? 'Отправка…' : 'Отправить схемы'}
+          </button>
+          <button
+            type="button"
+            disabled={busy != null}
+            onClick={() => {
+              beginDriveSignIn()
+              void sendLinkOnly()
+            }}
+            title="В скрипт только ссылка на Google Drive, без картинок схем"
+            className={`${actionClass} border-violet-300 bg-white text-violet-900 hover:bg-violet-100`}
+          >
+            {busy === 'link' ? 'Ссылка…' : 'Только ссылка'}
           </button>
           <button
             type="button"
