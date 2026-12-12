@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { GridLayout, ScreenConfig, ScreenRoutingState } from './types'
 import {
   createScreen,
@@ -131,6 +138,53 @@ function SummaryCard({
       </p>
       <p className="mt-0.5 text-lg font-bold text-slate-900 sm:text-xl">{value}</p>
       {sub && <p className="text-[10px] leading-snug text-slate-500">{sub}</p>}
+    </div>
+  )
+}
+
+/** Красный алерт контроллера — сворачивается, чтобы не перекрывать работу */
+function CollapsibleRedAlert({
+  summary,
+  children,
+  alertKey,
+}: {
+  summary: string
+  children: ReactNode
+  /** Сброс раскрытия при смене содержимого алерта */
+  alertKey: string
+}) {
+  const [open, setOpen] = useState(true)
+  useEffect(() => {
+    setOpen(true)
+  }, [alertKey])
+
+  return (
+    <div
+      className="no-print shrink-0 border-b-4 border-red-950 bg-red-600 text-sm font-semibold leading-snug text-white"
+      role="alert"
+    >
+      <button
+        type="button"
+        className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-red-700/40 sm:px-6"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="mt-0.5 shrink-0 text-base leading-none" aria-hidden>
+          {open ? '▾' : '▸'}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="font-bold">{summary}</span>
+          {!open && (
+            <span className="mt-0.5 block text-xs font-medium text-red-100">
+              Нажмите, чтобы развернуть детали
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 rounded border border-white/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+          {open ? 'Свернуть' : 'Открыть'}
+        </span>
+      </button>
+      {open && <div className="px-3 pb-2.5 sm:px-6">{children}</div>}
     </div>
   )
 }
@@ -1776,33 +1830,34 @@ export default function App() {
               result.summary.totalPixels,
               config.controllerModel,
             ) && (
-              <div
-                className="no-print shrink-0 border-b border-red-500 bg-red-100 px-4 py-2.5 text-sm font-medium text-red-800 sm:px-6"
-                role="alert"
+              <CollapsibleRedAlert
+                alertKey={`hipx:${config.id}:${result.summary.totalPixels}`}
+                summary={`${result.summary.totalPixels.toLocaleString()} px > ${(HIGH_PIXEL_SCREEN_THRESHOLD / 1_000_000).toFixed(1)}M — нужен VX2000 / H2 / MCTRL4K`}
               >
-                <strong className="font-bold text-red-900">
-                  {result.summary.totalPixels.toLocaleString()} px
-                </strong>
-                {' > '}
-                {(HIGH_PIXEL_SCREEN_THRESHOLD / 1_000_000).toFixed(1)}M — выберите
-                контроллер <strong className="text-red-950">VX2000</strong>,{' '}
-                <strong className="text-red-950">H2</strong> или{' '}
-                <strong className="text-red-950">MCTRL4K</strong>
-                {' / '}
-                Select <strong className="text-red-950">VX2000</strong>,{' '}
-                <strong className="text-red-950">H2</strong> or{' '}
-                <strong className="text-red-950">MCTRL4K</strong>
-                {' / '}
-                בחר <strong className="text-red-950">VX2000</strong>,{' '}
-                <strong className="text-red-950">H2</strong> או{' '}
-                <strong className="text-red-950">MCTRL4K</strong>
-              </div>
+                <p className="text-white">
+                  <strong>{result.summary.totalPixels.toLocaleString()} px</strong>
+                  {' > '}
+                  {(HIGH_PIXEL_SCREEN_THRESHOLD / 1_000_000).toFixed(1)}M — выберите
+                  контроллер <strong>VX2000</strong>, <strong>H2</strong> или{' '}
+                  <strong>MCTRL4K</strong>
+                  {' / '}
+                  Select <strong>VX2000</strong>, <strong>H2</strong> or{' '}
+                  <strong>MCTRL4K</strong>
+                  {' / '}
+                  בחר <strong>VX2000</strong>, <strong>H2</strong> או{' '}
+                  <strong>MCTRL4K</strong>
+                </p>
+              </CollapsibleRedAlert>
             )}
 
           {controllerAlert && (
-            <div
-              className="no-print shrink-0 border-b-4 border-red-950 bg-red-600 px-3 py-2 text-sm font-semibold leading-snug text-white sm:px-6"
-              role="alert"
+            <CollapsibleRedAlert
+              alertKey={`${config.id}:${controllerAlert.outputText ?? ''}:${controllerAlert.inputText ?? ''}`}
+              summary={
+                controllerAlert.outputText?.slice(0, 120) ||
+                controllerAlert.inputText?.slice(0, 120) ||
+                'Проблема с контроллером / разрешением'
+              }
             >
               {controllerAlert.outputText && <p>{controllerAlert.outputText}</p>}
               {controllerAlert.inputText && (
@@ -1811,15 +1866,24 @@ export default function App() {
                 </p>
               )}
               <p className="mt-1 font-bold text-white">{controllerAlert.suggestion}</p>
-            </div>
+            </CollapsibleRedAlert>
           )}
 
           {multiControllerAlerts.hasProblem && screenControllers.length > 1 && (
-            <div
-              className="no-print shrink-0 border-b-4 border-red-950 bg-red-600 px-3 py-2 text-sm font-semibold leading-snug text-white sm:px-6"
-              role="alert"
+            <CollapsibleRedAlert
+              alertKey={`${config.id}:multi:${multiControllerAlerts.units
+                .map(
+                  (u) =>
+                    `${u.unit.id}:${u.portsText ?? ''}:${u.lineTexts.length}:${u.resolution?.suggestion ?? ''}`,
+                )
+                .join('|')}`}
+              summary={`Проблемы по контроллерам / стрипам (${
+                multiControllerAlerts.units.filter(
+                  (u) =>
+                    u.resolution || u.portsText || u.lineTexts.length > 0,
+                ).length
+              })`}
             >
-              <p className="font-bold">Проблемы по контроллерам / стрипам</p>
               {multiControllerAlerts.units.map((unit) => {
                 if (
                   !unit.resolution &&
@@ -1833,11 +1897,15 @@ export default function App() {
                     ? unit.stripIndices.map((i) => i + 1).join(', ')
                     : '—'
                 return (
-                  <div key={unit.unit.id} className="mt-2 border-t border-red-400/50 pt-2">
+                  <div
+                    key={unit.unit.id}
+                    className="mt-2 border-t border-red-400/50 pt-2 first:mt-0 first:border-t-0 first:pt-0"
+                  >
                     <p>
                       Ctrl {unit.unit.id} · {unit.unit.model} · стрипы {strips} ·{' '}
-                      {unit.pixelsWide.toLocaleString()}×{unit.pixelsHigh.toLocaleString()}{' '}
-                      px · {unit.dataLines}/{unit.portCap} портов
+                      {unit.pixelsWide.toLocaleString()}×
+                      {unit.pixelsHigh.toLocaleString()} px · {unit.dataLines}/
+                      {unit.portCap} портов
                     </p>
                     {unit.portsText && <p className="mt-0.5">{unit.portsText}</p>}
                     {unit.resolution?.outputText && (
@@ -1857,7 +1925,7 @@ export default function App() {
                   </div>
                 )
               })}
-            </div>
+            </CollapsibleRedAlert>
           )}
 
           <div className="print-only border-b border-slate-300 px-6 py-4">
