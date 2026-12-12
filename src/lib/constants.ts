@@ -3,8 +3,8 @@ import { getPitchPreset } from './pitchPresets'
 
 /** Константы маршрутизации LED-стен */
 
-/** Лимит пикселей на 1G-порт при 50 Гц */
-export const MAX_PIXELS_PER_DATA_PORT_50HZ = 786_000
+/** Лимит пикселей на 1G-порт / одну data-линию при 50 Гц */
+export const MAX_PIXELS_PER_DATA_PORT_50HZ = 786_432
 
 /** Лимит пикселей на 1G-порт при 60 Гц */
 export const MAX_PIXELS_PER_DATA_PORT_60HZ = 655_000
