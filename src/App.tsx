@@ -2043,6 +2043,7 @@ export default function App() {
                   onManualModeChange={handleManualModeDataChange}
                   emptyCabinets={activeScreen.emptyCabinets}
                   emptyPaintMode={emptyPaintMode}
+                  onEmptyPaintModeChange={setEmptyPaintMode}
                   onToggleEmpty={handleToggleEmpty}
                   manualAssignments={manualOverrides.dataPorts}
                   chainOrder={
@@ -2095,6 +2096,7 @@ export default function App() {
                   onManualModeChange={handleManualModePowerChange}
                   emptyCabinets={activeScreen.emptyCabinets}
                   emptyPaintMode={emptyPaintMode}
+                  onEmptyPaintModeChange={setEmptyPaintMode}
                   onToggleEmpty={handleToggleEmpty}
                   manualAssignments={manualOverrides.powerLines}
                   chainOrder={

@@ -72,6 +72,8 @@ interface GridVisualizationProps {
   onManualModeChange?: (enabled: boolean) => void
   emptyCabinets?: string[]
   emptyPaintMode?: boolean
+  /** Вкл/выкл глобальный Empty из сайдбара (синхрон с кнопкой Empty) */
+  onEmptyPaintModeChange?: (enabled: boolean) => void
   onToggleEmpty?: (label: string) => void
   manualAssignments?: Record<string, number>
   /** Упорядоченные цепочки (порядок кликов) — для undo последнего кабинета линии */
@@ -666,6 +668,7 @@ export default memo(function GridVisualization({
   onManualModeChange,
   emptyCabinets = [],
   emptyPaintMode = false,
+  onEmptyPaintModeChange,
   onToggleEmpty,
   manualAssignments = {},
   chainOrder = {},
@@ -2154,9 +2157,12 @@ export default memo(function GridVisualization({
           <div className="flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5">
             <button
               type="button"
-              onClick={() => setEditMode('assign')}
+              onClick={() => {
+                setEditMode('assign')
+                if (emptyPaintMode) onEmptyPaintModeChange?.(false)
+              }}
               className={`${manualBtnClass} ${
-                editMode === 'assign'
+                editMode === 'assign' && !emptyPaintMode
                   ? 'bg-amber-600 text-white'
                   : 'bg-white text-amber-900 ring-1 ring-amber-300'
               }`}
@@ -2208,7 +2214,11 @@ export default memo(function GridVisualization({
             )}
             <button
               type="button"
-              onClick={() => setEditMode('start')}
+              onClick={() => {
+                const nextOn = editMode !== 'start'
+                setEditMode(nextOn ? 'start' : 'assign')
+                if (emptyPaintMode) onEmptyPaintModeChange?.(false)
+              }}
               className={`${manualBtnClass} ${
                 editMode === 'start'
                   ? 'bg-amber-600 text-white'
@@ -2219,9 +2229,20 @@ export default memo(function GridVisualization({
             </button>
             <button
               type="button"
-              onClick={() => setEditMode('empty')}
+              aria-pressed={editMode === 'empty' || emptyPaintMode}
+              onClick={() => {
+                const nextOn = !(editMode === 'empty' || emptyPaintMode)
+                if (nextOn) {
+                  setEditMode('empty')
+                  onEmptyPaintModeChange?.(true)
+                } else {
+                  // Повторный клик — выйти из Empty, вернуться к краске
+                  setEditMode('assign')
+                  onEmptyPaintModeChange?.(false)
+                }
+              }}
               className={`${manualBtnClass} ${
-                editMode === 'empty'
+                editMode === 'empty' || emptyPaintMode
                   ? 'bg-green-600 text-white'
                   : 'bg-white text-amber-900 ring-1 ring-amber-300'
               }`}
