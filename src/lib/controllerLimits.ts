@@ -414,7 +414,8 @@ export function listDataLineCapacityOverruns(args: {
     if (cabs === 0) continue
     const ppc = Math.max(1, Math.round(px / cabs) || fallbackPixelsPerCabinet)
     const maxCabs = getMaxCabinetsPerDataPort(hz, ppc)
-    const label = chain.displayId ?? `D${chain.portNumber}`
+    const raw = chain.displayId ?? String(chain.portNumber)
+    const label = /^D/i.test(raw) ? raw : `D${raw}`
     if (px > maxPx) {
       texts.push(
         `${label}: ${px.toLocaleString()} px > лимит ${maxPx.toLocaleString()} @ ${hz} Гц (рисовать можно, линия перегружена).`,
