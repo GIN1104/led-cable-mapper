@@ -87,6 +87,7 @@ import {
 } from '../lib/rowMix'
 import {
   emptyCandidatesOnStripLeave,
+  ensureEmptyCabinetSizes,
   markCabinetsEmptyWithStripSize,
   setEmptyCabinetPixels,
   stripDefaultCabinetPixels,
@@ -629,10 +630,13 @@ export default function Sidebar({
 
   const confirmEmptyLeave = (markEmpty: boolean, openSizeEditor: boolean) => {
     if (!pendingEmptyLeave) return
-    let next = config
     if (markEmpty) {
-      next = markCabinetsEmptyWithStripSize(config, pendingEmptyLeave.labels)
-      onChange(next)
+      // Кандидаты + добить размер линии у уже покрашенных empty без pixels
+      const marked = markCabinetsEmptyWithStripSize(
+        config,
+        pendingEmptyLeave.labels,
+      )
+      onChange(ensureEmptyCabinetSizes(marked))
     }
     setFocusedStripIndex(pendingEmptyLeave.toIndex)
     setPendingEmptyLeave(null)

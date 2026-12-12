@@ -23,6 +23,7 @@ import {
   normalizeScreenControllers,
   isMultiControllerScreen,
 } from './lib/cabinetGrid'
+import { toggleEmptyCabinet } from './lib/stripEmpty'
 import { refreshStripPitchSnapshots, resolveAllStripPitches } from './lib/stripPitch'
 import { isRowMixActive, rowMixPixelsPerStrip, screenPixelsHighFromRowMix } from './lib/rowMix'
 import {
@@ -1510,10 +1511,8 @@ export default function App() {
 
   const handleToggleEmpty = useCallback(
     (label: string) => {
-      const nextEmpty = activeScreen.emptyCabinets.includes(label)
-        ? activeScreen.emptyCabinets.filter((l) => l !== label)
-        : [...activeScreen.emptyCabinets, label]
-      updateActiveScreen({ ...activeScreen, emptyCabinets: nextEmpty })
+      // Empty с размером линии стрипа (как NovaStar); снятие — чистит override пикселей
+      updateActiveScreen(toggleEmptyCabinet(activeScreen, label))
       if (anyManual) {
         setRoutingByScreen((prev) => {
           const current = prev[activeScreen.id] ?? EMPTY_SCREEN_ROUTING

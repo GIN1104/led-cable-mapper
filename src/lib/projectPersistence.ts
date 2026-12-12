@@ -93,6 +93,7 @@ export function loadPersistedProject(): PersistedProject | null {
             id: s.id,
             name: s.name,
             emptyCabinets: s.emptyCabinets ?? [],
+            cabinetPixels: s.cabinetPixels,
           }),
         ),
       ),

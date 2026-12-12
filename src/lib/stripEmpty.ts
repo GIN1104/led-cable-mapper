@@ -139,3 +139,30 @@ export function setEmptyCabinetPixels(
     },
   }
 }
+
+/**
+ * Включить/выключить empty у одного кубика.
+ * При включении — размер линии стрипа; при выключении — убрать override пикселей.
+ */
+export function toggleEmptyCabinet(config: ScreenConfig, label: string): ScreenConfig {
+  const isEmpty = (config.emptyCabinets ?? []).includes(label)
+  if (isEmpty) {
+    const pixels = { ...(config.cabinetPixels ?? {}) }
+    delete pixels[label]
+    return {
+      ...config,
+      emptyCabinets: (config.emptyCabinets ?? []).filter((l) => l !== label),
+      cabinetPixels: Object.keys(pixels).length > 0 ? pixels : undefined,
+    }
+  }
+  return markCabinetsEmptyWithStripSize(config, [label])
+}
+
+/** Проставить размер линии всем empty без cabinetPixels */
+export function ensureEmptyCabinetSizes(config: ScreenConfig): ScreenConfig {
+  const empties = config.emptyCabinets ?? []
+  if (empties.length === 0) return config
+  const missing = empties.filter((label) => !config.cabinetPixels?.[label])
+  if (missing.length === 0) return config
+  return markCabinetsEmptyWithStripSize(config, missing)
+}

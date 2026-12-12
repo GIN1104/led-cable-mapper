@@ -2740,7 +2740,7 @@ export default memo(function GridVisualization({
                   <>
                     <text
                       x={x + cellW / 2}
-                      y={y + cellH / 2 - 4}
+                      y={y + cellH / 2 - 8}
                       textAnchor="middle"
                       fontSize={11}
                       fontWeight={700}
@@ -2751,13 +2751,23 @@ export default memo(function GridVisualization({
                     </text>
                     <text
                       x={x + cellW / 2}
-                      y={y + cellH / 2 + 10}
+                      y={y + cellH / 2 + 5}
                       textAnchor="middle"
                       fontSize={9}
                       fill="#94a3b8"
                       pointerEvents="none"
                     >
                       {cab.label}
+                    </text>
+                    <text
+                      x={x + cellW / 2}
+                      y={y + cellH / 2 + 16}
+                      textAnchor="middle"
+                      fontSize={8}
+                      fill="#94a3b8"
+                      pointerEvents="none"
+                    >
+                      {cab.pixelsWide}×{cab.pixelsHigh}
                     </text>
                   </>
                 ) : (

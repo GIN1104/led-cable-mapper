@@ -19,7 +19,8 @@
     "verify:novalct": "tsx scripts/verify-novalct-scr.mts",
     "verify:cell-size": "tsx scripts/verify-cell-size.mts",
     "verify:strip-heights": "tsx scripts/verify-strip-heights.mts",
-    "verify:multi-controllers": "tsx scripts/verify-multi-controllers.mts"
+    "verify:multi-controllers": "tsx scripts/verify-multi-controllers.mts",
+    "verify:empty": "tsx scripts/verify-empty-cabinets.mts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
