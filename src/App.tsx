@@ -49,6 +49,7 @@ import {
 import {
   assessControllerResolution,
   assessMultiControllers,
+  listDataLineCapacityOverruns,
 } from './lib/controllerLimits'
 import { isLargeGrid, fullRoutingKey } from './lib/screenConfigHash'
 import { useActiveRouting, useAllScreensRouting } from './hooks/useRoutingResults'
@@ -1660,6 +1661,16 @@ export default function App() {
       }),
     [config, result?.dataChains],
   )
+  /** Перегруз линий тикшорет — мягкий лимит: рисовать можно, но красный алерт */
+  const dataLineOverrunTexts = useMemo(
+    () =>
+      listDataLineCapacityOverruns({
+        dataChains: result?.dataChains ?? [],
+        refreshRate: config.refreshRate,
+        fallbackPixelsPerCabinet: result?.summary.pixelsPerCabinet,
+      }),
+    [config.refreshRate, result?.dataChains, result?.summary.pixelsPerCabinet],
+  )
   /** Один аппарат — классический алерт на весь экран; несколько — по каждому Ctrl */
   const controllerAlert =
     screenControllers.length <= 1
@@ -1868,27 +1879,39 @@ export default function App() {
             </CollapsibleRedAlert>
           )}
 
+          {!showInitialSpinner && dataLineOverrunTexts.length > 0 && (
+            <CollapsibleRedAlert
+              alertKey={`${config.id}:line-px:${dataLineOverrunTexts.join('|')}`}
+              summary={`Линия тикшорет сверх ${maxPixelsPerPort.toLocaleString()} px (${dataLineOverrunTexts.length}) — рисовать можно`}
+            >
+              <p className="mb-1 text-red-100">
+                Лимит на линию — ориентир. Можно продолжать красить; линия останется
+                перегруженной, пока не укоротите или не разобьёте.
+              </p>
+              {dataLineOverrunTexts.map((t) => (
+                <p key={t} className="mt-0.5">
+                  {t}
+                </p>
+              ))}
+            </CollapsibleRedAlert>
+          )}
+
           {multiControllerAlerts.hasProblem && screenControllers.length > 1 && (
             <CollapsibleRedAlert
               alertKey={`${config.id}:multi:${multiControllerAlerts.units
                 .map(
                   (u) =>
-                    `${u.unit.id}:${u.portsText ?? ''}:${u.lineTexts.length}:${u.resolution?.suggestion ?? ''}`,
+                    `${u.unit.id}:${u.portsText ?? ''}:${u.resolution?.suggestion ?? ''}`,
                 )
                 .join('|')}`}
               summary={`Проблемы по контроллерам / стрипам (${
                 multiControllerAlerts.units.filter(
-                  (u) =>
-                    u.resolution || u.portsText || u.lineTexts.length > 0,
+                  (u) => u.resolution || u.portsText,
                 ).length
               })`}
             >
               {multiControllerAlerts.units.map((unit) => {
-                if (
-                  !unit.resolution &&
-                  !unit.portsText &&
-                  unit.lineTexts.length === 0
-                ) {
+                if (!unit.resolution && !unit.portsText) {
                   return null
                 }
                 const strips =
@@ -1916,11 +1939,6 @@ export default function App() {
                     {unit.resolution?.suggestion && (
                       <p className="mt-0.5 font-bold">{unit.resolution.suggestion}</p>
                     )}
-                    {unit.lineTexts.map((t) => (
-                      <p key={t} className="mt-0.5">
-                        {t}
-                      </p>
-                    ))}
                   </div>
                 )
               })}

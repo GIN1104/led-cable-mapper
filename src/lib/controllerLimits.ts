@@ -396,6 +396,39 @@ export interface MultiControllerAlerts {
 }
 
 /**
+ * Перегруз data-линий по пикселям/кабинетам.
+ * Мягкий лимит: рисовать дальше можно, но нужно показать алерт.
+ */
+export function listDataLineCapacityOverruns(args: {
+  dataChains: DataChain[]
+  refreshRate: RefreshRate
+  fallbackPixelsPerCabinet?: number
+}): string[] {
+  const { dataChains, refreshRate: hz, fallbackPixelsPerCabinet = 1 } = args
+  const maxPx = getMaxPixelsPerDataPort(hz)
+  const texts: string[] = []
+  for (const chain of dataChains) {
+    if (chain.isBackup) continue
+    const px = chain.totalPixels
+    const cabs = chain.cabinets.length
+    if (cabs === 0) continue
+    const ppc = Math.max(1, Math.round(px / cabs) || fallbackPixelsPerCabinet)
+    const maxCabs = getMaxCabinetsPerDataPort(hz, ppc)
+    const label = chain.displayId ?? `D${chain.portNumber}`
+    if (px > maxPx) {
+      texts.push(
+        `${label}: ${px.toLocaleString()} px > лимит ${maxPx.toLocaleString()} @ ${hz} Гц (рисовать можно, линия перегружена).`,
+      )
+    } else if (cabs > maxCabs) {
+      texts.push(
+        `${label}: ${cabs} cab > макс ${maxCabs} на порт @ ${hz} Гц (рисовать можно, линия перегружена).`,
+      )
+    }
+  }
+  return texts
+}
+
+/**
  * Проверка каждого аппарата: резолюция полос, число портов, заполненность линий.
  */
 export function assessMultiControllers(args: {
@@ -444,26 +477,14 @@ export function assessMultiControllers(args: {
         ? `Ctrl ${unit.id} (${device.name}): ${dataLines} линий тикшорет > ${device.ports} портов аппарата.`
         : null
 
-    const lineTexts: string[] = []
-    for (const chain of unitChains) {
-      const px = chain.totalPixels
-      const cabs = chain.cabinets.length
-      const ppc =
-        cabs > 0
-          ? Math.round(px / cabs)
-          : Math.max(1, Math.round(bounds.totalPixels / Math.max(1, bounds.cabinets)))
-      const maxCabs = getMaxCabinetsPerDataPort(hz, ppc)
-      const label = chain.displayId ?? `D${chain.portNumber}`
-      if (px > maxPx) {
-        lineTexts.push(
-          `Ctrl ${unit.id} ${label}: ${px.toLocaleString()} px > лимит ${maxPx.toLocaleString()} @ ${hz} Гц.`,
-        )
-      } else if (cabs > maxCabs) {
-        lineTexts.push(
-          `Ctrl ${unit.id} ${label}: ${cabs} cab > макс ${maxCabs} на порт @ ${hz} Гц.`,
-        )
-      }
-    }
+    const lineTexts = listDataLineCapacityOverruns({
+      dataChains: unitChains,
+      refreshRate: hz,
+      fallbackPixelsPerCabinet: Math.max(
+        1,
+        Math.round(bounds.totalPixels / Math.max(1, bounds.cabinets)),
+      ),
+    }).map((t) => `Ctrl ${unit.id} ${t}`)
 
     result.push({
       unit,
@@ -479,8 +500,9 @@ export function assessMultiControllers(args: {
     })
   }
 
+  // Перегруз линий (lineTexts) — отдельный мягкий алерт в UI, не здесь
   const hasProblem = result.some(
-    (u) => u.resolution != null || u.portsText != null || u.lineTexts.length > 0,
+    (u) => u.resolution != null || u.portsText != null,
   )
   return { units: result, hasProblem }
 }

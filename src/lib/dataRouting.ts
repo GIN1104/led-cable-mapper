@@ -838,7 +838,10 @@ export function partitionDataByHorizontalRows(
   )
 }
 
-/** Проверяет лимиты data-портов и возвращает предупреждения */
+/**
+ * Проверяет лимиты data-портов и возвращает предупреждения.
+ * Мягкий лимит: цепочки сверх ёмкости не обрезаются — только warning/алерт в UI.
+ */
 export function validateDataChains(
   chains: DataChain[],
   refreshRate: RefreshRate = 60,
@@ -852,14 +855,14 @@ export function validateDataChains(
       warnings.push({
         type: 'data',
         id: chain.portNumber,
-        message: `D${chain.portNumber}: ${chain.cabinets.length} cabinets (max ${maxCabinets} @ ${refreshRate}Hz)`,
+        message: `D${chain.portNumber}: ${chain.cabinets.length} cabinets (max ${maxCabinets} @ ${refreshRate}Hz) — можно рисовать дальше`,
       })
     }
     if (chain.totalPixels > maxPixels) {
       warnings.push({
         type: 'data',
         id: chain.portNumber,
-        message: `D${chain.portNumber}: ${chain.totalPixels.toLocaleString()} px (max ${maxPixels.toLocaleString()} @ ${refreshRate}Hz)`,
+        message: `D${chain.portNumber}: ${chain.totalPixels.toLocaleString()} px (max ${maxPixels.toLocaleString()} @ ${refreshRate}Hz) — можно рисовать дальше`,
       })
     }
   }
