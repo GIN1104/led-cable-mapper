@@ -25,6 +25,7 @@ export function screenRoutingKey(screen: ScreenConfig): string {
     screen.chainStartEdge,
     screen.powerFeedMode,
     screen.hangMount,
+    (screen.stripHangMount ?? []).map((h) => (h ? 1 : 0)).join(','),
     screen.maxPowerPerCabinetW,
     screen.avgPowerPerCabinetW,
     screen.controllerModel,

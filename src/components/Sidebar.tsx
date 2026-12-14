@@ -26,7 +26,7 @@ import type {
 
 } from '../types'
 
-import { CONTROLLER_MODELS, createScreen } from '../types'
+import { CONTROLLER_MODELS } from '../types'
 
 import { getPowerLineLimitHint } from '../lib/constants'
 
@@ -46,8 +46,10 @@ import {
   calcCabinetsFromMeters,
   calcPixelsPerCabinet,
   clampWallDimensionM,
+  allStripsHangMount,
   defaultStripControllerIds,
   equalStripWidths,
+  normalizeStripHangMount,
   isMeterDraftEditable,
   MIN_WALL_DIMENSION_M,
   normalizeStripControllerIds,
@@ -118,6 +120,9 @@ interface SidebarProps {
   onRemoveScreen: (id: string) => void
 
   onRenameScreen: (id: string, name: string) => void
+
+  /** Сброс текущего экрана к defaults (+ ручная схема экрана) */
+  onResetScreen: () => void
 
   /** Полный сброс проекта (localStorage + defaults) */
   onResetProject: () => void
@@ -540,6 +545,8 @@ export default function Sidebar({
 
   onRenameScreen,
 
+  onResetScreen,
+
   onResetProject,
 
   emptyPaintMode,
@@ -722,11 +729,18 @@ export default function Sidebar({
 
   const applyStripCount = (count: number) => {
     const n = Math.max(1, Math.min(count, config.cabinetsWide))
+    const stripHangMount = normalizeStripHangMount(
+      config.stripHangMount,
+      n,
+      config.hangMount,
+    )
     onChange(
       syncCabinetGridFromMeters({
         ...config,
         stripWidths: equalStripWidths(n, config.cabinetsWide),
         stripHeights: normalizeStripHeights(config.stripHeights, n, config.cabinetsHigh),
+        stripHangMount,
+        hangMount: allStripsHangMount(stripHangMount),
         stripControllerIds: normalizeStripControllerIds(
           config.stripControllerIds,
           n,
@@ -738,6 +752,32 @@ export default function Sidebar({
           n,
           config.rowMixBands,
         ),
+      }),
+    )
+  }
+
+  const applyHangMountAll = (next: boolean) => {
+    const n = Math.max(1, config.stripWidths?.length ?? 1)
+    onChange(
+      syncCabinetGridFromMeters({
+        ...config,
+        hangMount: next,
+        stripHangMount: Array.from({ length: n }, () => next),
+      }),
+    )
+  }
+
+  const applyStripHangMountAt = (index: number, next: boolean) => {
+    const n = Math.max(1, config.stripWidths?.length ?? 1)
+    const flags = normalizeStripHangMount(config.stripHangMount, n, config.hangMount)
+    if (index < 0 || index >= flags.length) return
+    const stripHangMount = [...flags]
+    stripHangMount[index] = next
+    onChange(
+      syncCabinetGridFromMeters({
+        ...config,
+        stripHangMount,
+        hangMount: allStripsHangMount(stripHangMount),
       }),
     )
   }
@@ -1204,7 +1244,7 @@ export default function Sidebar({
               type="button"
               role="switch"
               aria-checked={config.hangMount}
-              onClick={() => update('hangMount', !config.hangMount)}
+              onClick={() => applyHangMountAll(!config.hangMount)}
               className={`${switchClass} ${
                 config.hangMount ? 'bg-green-500' : 'bg-slate-300'
               }`}
@@ -1216,7 +1256,11 @@ export default function Sidebar({
               />
             </button>
             <span className="ml-2 text-xs text-slate-500">
-              {config.hangMount ? 'ON — тросы/подвес по м' : 'OFF — шпрайцы'}
+              {config.hangMount
+                ? 'ON — все полосы на подвесе'
+                : stripCount > 1
+                  ? 'OFF — можно включить подвес на отдельных стрипах ниже'
+                  : 'OFF — шпрайцы'}
             </span>
           </Field>
 
@@ -1290,6 +1334,12 @@ export default function Sidebar({
                       ...(config.stripHeights ?? []),
                     ),
                   )
+                  const stripHangFlags = normalizeStripHangMount(
+                    config.stripHangMount,
+                    stripCount,
+                    config.hangMount,
+                  )
+                  const stripHangOn = Boolean(stripHangFlags[i])
                   const pitch = pitchConfigs[i] ?? inheritStripPitch()
                   const resolved = resolveStripPitch(config, i, screens)
                   const stripHigh = stripHeights[i] ?? config.cabinetsHigh
@@ -1332,6 +1382,34 @@ export default function Sidebar({
                           </button>
                         )}
                       </div>
+                      {stripCount > 1 && (
+                        <div className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2 py-1">
+                          <span className="text-[10px] font-medium text-slate-700">
+                            Подвес / Hang
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={stripHangOn}
+                            aria-label={`Подвес Strip ${i + 1}`}
+                            onClick={() => applyStripHangMountAt(i, !stripHangOn)}
+                            className={`${switchClass} ${
+                              stripHangOn ? 'bg-green-500' : 'bg-slate-300'
+                            }`}
+                          >
+                            <span
+                              className={`${switchKnobClass} ${
+                                stripHangOn
+                                  ? 'translate-x-7 sm:translate-x-6'
+                                  : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="text-[10px] text-slate-500">
+                            {stripHangOn ? 'тросы' : 'шпрайцы'}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex flex-col gap-2">
                         <label className="block text-[10px] font-medium text-slate-600">
                           Кубик (из списка)
@@ -1454,8 +1532,9 @@ export default function Sidebar({
                   Контроллеры / Controllers
                 </p>
                 <p className="mt-1 text-[11px] leading-snug text-slate-600">
-                  Несколько аппаратов (разные модели) → назначение на стрипы.
-                  Нумерация data D1-1, D2-1… Электричество без изменений.
+                  Можно больше двух аппаратов (разные модели) → назначение на
+                  стрипы. Нагрузка и порты проверяются по каждому Ctrl.
+                  Нумерация data D1-1, D2-1, D3-1… Электричество без изменений.
                 </p>
               </div>
               {canDualVx && (
@@ -1498,7 +1577,17 @@ export default function Sidebar({
                 <p className="text-xs font-semibold text-slate-800">Аппараты</p>
                 <button
                   type="button"
-                  disabled={!canDualVx || screenControllers.length >= 8}
+                  disabled={
+                    !canDualVx ||
+                    screenControllers.length >= Math.max(8, stripCount)
+                  }
+                  title={
+                    !canDualVx
+                      ? 'Сначала сделайте ≥2 полосы (Strips)'
+                      : screenControllers.length >= Math.max(8, stripCount)
+                        ? 'Достигнут максимум контроллеров'
+                        : 'Добавить контроллер'
+                  }
                   className="rounded border border-blue-400 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 disabled:opacity-40"
                   onClick={addControllerUnit}
                 >
@@ -2440,15 +2529,7 @@ export default function Sidebar({
           <button
             type="button"
             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-            onClick={() =>
-              onChange(
-                createScreen({
-                  id: config.id,
-                  name: config.name,
-                  emptyCabinets: config.emptyCabinets,
-                }),
-              )
-            }
+            onClick={onResetScreen}
           >
             Сбросить экран к defaults
           </button>
@@ -2460,9 +2541,10 @@ export default function Sidebar({
             Обнулить проект — хард-ресет
           </button>
           <p className="text-[10px] leading-snug text-slate-400">
-            Сохраняется в браузере на этом устройстве — после обновления страницы
-            данные остаются. «Обнулить проект» мгновенно останавливает все
-            процессы, чистит сохранение и перезагружает страницу.
+            Процесс и последний проект сохраняются в браузере на этом устройстве
+            — обновление страницы их не стирает. Сбрасываются только кнопками
+            «Сбросить экран» / «Обнулить проект». «Обнулить» мгновенно чистит
+            сохранение и перезагружает страницу.
           </p>
         </div>
 

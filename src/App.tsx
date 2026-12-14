@@ -73,6 +73,7 @@ import {
   consumeEmergencyResetFromUrl,
   hardResetProjectAndReload,
   loadPersistedProject,
+  requestPersistentStorage,
   savePersistedProject,
 } from './lib/projectPersistence'
 import { clearRoutingCache } from './hooks/useRoutingResults'
@@ -274,7 +275,9 @@ export default function App() {
   const [routingByScreen, setRoutingByScreen] = useState<Record<string, ScreenRoutingState>>(
     initialProject.routingByScreen,
   )
-  const [emptyPaintMode, setEmptyPaintMode] = useState(false)
+  const [emptyPaintMode, setEmptyPaintMode] = useState(
+    Boolean(initialProject.emptyPaintMode),
+  )
   const [gridLayout, setGridLayout] = useState<GridLayout>(initialProject.gridLayout)
   const [showCombinedPacking, setShowCombinedPacking] = useState(
     initialProject.showCombinedPacking,
@@ -295,6 +298,7 @@ export default function App() {
     gridLayout,
     showCombinedPacking,
     equipmentList,
+    emptyPaintMode,
   })
   projectSnapshotRef.current = {
     screens,
@@ -303,6 +307,7 @@ export default function App() {
     gridLayout,
     showCombinedPacking,
     equipmentList,
+    emptyPaintMode,
   }
 
   const flushProjectSave = useCallback(() => {
@@ -315,12 +320,18 @@ export default function App() {
       gridLayout: snap.gridLayout,
       showCombinedPacking: snap.showCombinedPacking,
       equipmentList: snap.equipmentList,
+      emptyPaintMode: snap.emptyPaintMode,
     })
+  }, [])
+
+  // Держим сохранение в браузере до «Сбросить» / «Обнулить»
+  useEffect(() => {
+    requestPersistentStorage()
   }, [])
 
   // Автосохранение (ПК и телефон). На мобильных — ещё flush при сворачивании/уходе.
   useEffect(() => {
-    const timer = window.setTimeout(flushProjectSave, 150)
+    const timer = window.setTimeout(flushProjectSave, 120)
     const onHide = () => {
       if (document.visibilityState === 'hidden') flushProjectSave()
     }
@@ -329,6 +340,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onHide)
     return () => {
       window.clearTimeout(timer)
+      flushProjectSave()
       window.removeEventListener('pagehide', flushProjectSave)
       window.removeEventListener('beforeunload', flushProjectSave)
       document.removeEventListener('visibilitychange', onHide)
@@ -340,6 +352,7 @@ export default function App() {
     gridLayout,
     showCombinedPacking,
     equipmentList,
+    emptyPaintMode,
     flushProjectSave,
   ])
 
@@ -492,7 +505,7 @@ export default function App() {
     const screensPart = screens
       .map(
         (s) =>
-          `${s.id}:${s.name}:${s.cabinetsWide}x${s.cabinetsHigh}:${s.wallWidthM}x${s.wallHeightM}:${s.controllerModel}:${s.dualVx1000 ? 1 : 0}:${s.hangMount ? 1 : 0}:${s.powerFeedMode}:${s.stripWidths?.join(',') ?? ''}:${s.stripHeights?.join(',') ?? ''}`,
+          `${s.id}:${s.name}:${s.cabinetsWide}x${s.cabinetsHigh}:${s.wallWidthM}x${s.wallHeightM}:${s.controllerModel}:${s.dualVx1000 ? 1 : 0}:${s.hangMount ? 1 : 0}:${(s.stripHangMount ?? []).map((h) => (h ? 1 : 0)).join('')}:${s.powerFeedMode}:${s.stripWidths?.join(',') ?? ''}:${s.stripHeights?.join(',') ?? ''}`,
       )
       .join('|')
     const resultsPart = equipmentScreenResults
@@ -827,10 +840,13 @@ export default function App() {
           dataStartPoints[portNumber] = chain[0]
         }
 
-        // Dual VX: контроллер по стрипу первого кабинета линии
-        if (screen.dualVx1000 && stripWidths.length > 1 && chain[0]) {
+        // Несколько контроллеров: аппарат по стрипу первого кабинета линии
+        if (isMultiControllerScreen(screen) && stripWidths.length > 1 && chain[0]) {
           const cid = inferControllerFromLabel(chain[0], screen)
-          if (cid === 1 || cid === 2) dataPortControllers[portNumber] = cid
+          const allowed = new Set(
+            normalizeScreenControllers(screen).map((u) => u.id),
+          )
+          if (allowed.has(cid)) dataPortControllers[portNumber] = cid
         }
 
         return {
@@ -1015,9 +1031,12 @@ export default function App() {
         }
         dataStartPoints[portNumber] = label
 
-        if (screen.dualVx1000 && stripWidths.length > 1) {
+        if (isMultiControllerScreen(screen) && stripWidths.length > 1) {
           const cid = inferControllerFromLabel(label, screen)
-          if (cid === 1 || cid === 2) dataPortControllers[portNumber] = cid
+          const allowed = new Set(
+            normalizeScreenControllers(screen).map((u) => u.id),
+          )
+          if (allowed.has(cid)) dataPortControllers[portNumber] = cid
         }
 
         return {
@@ -1593,6 +1612,39 @@ export default function App() {
     setScreens((prev) => prev.map((s) => (s.id === id ? { ...s, name } : s)))
   }, [])
 
+  const handleResetScreen = useCallback(() => {
+    const ok = window.confirm(
+      'Сбросить текущий экран к defaults?\n\n' +
+        'Сбросятся размеры, контроллеры и ручная схема data/power этого экрана.\n' +
+        'Остальные экраны и общий проект сохранятся.',
+    )
+    if (!ok) return
+    const id = activeScreen.id
+    const name = activeScreen.name
+    setScreens((prev) =>
+      prev.map((s) =>
+        s.id === id
+          ? createScreen({ id, name, emptyCabinets: [] })
+          : s,
+      ),
+    )
+    setRoutingByScreen((prev) => ({
+      ...prev,
+      [id]: { ...EMPTY_SCREEN_ROUTING },
+    }))
+    setDataPaintUndo((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setPowerPaintUndo((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setEmptyPaintMode(false)
+  }, [activeScreen.id, activeScreen.name])
+
   const handleResetProject = useCallback(() => {
     const ok = window.confirm(
       'ХАРД-РЕСЕТ проекта?\n\n' +
@@ -1718,6 +1770,7 @@ export default function App() {
           onAddScreen={handleAddScreen}
           onRemoveScreen={handleRemoveScreen}
           onRenameScreen={handleRenameScreen}
+          onResetScreen={handleResetScreen}
           onResetProject={handleResetProject}
           emptyPaintMode={emptyPaintMode}
           onEmptyPaintModeChange={setEmptyPaintMode}
@@ -2038,6 +2091,7 @@ export default function App() {
                     isMultiControllerScreen(config) || Boolean(config.dualVx1000)
                   }
                   stripControllerIds={config.stripControllerIds}
+                  controllerIds={screenControllers.map((u) => u.id)}
                   dataPortControllers={manualOverrides.dataPortControllers}
                   onSetDataPortController={handleSetDataPortController}
                   lineColorOverrides={manualOverrides.dataPortColors}

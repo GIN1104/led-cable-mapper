@@ -167,6 +167,29 @@ export function stripHeightsNeedInit(
 }
 
 /**
+ * Подвес по полосам: длина = stripCount.
+ * Пустой массив / короче — добиваем значением fallback (обычно screen.hangMount).
+ */
+export function normalizeStripHangMount(
+  flags: boolean[] | undefined,
+  stripCount: number,
+  fallback = false,
+): boolean[] {
+  const n = Math.max(1, Math.floor(stripCount) || 1)
+  if (!flags || flags.length === 0) {
+    return Array.from({ length: n }, () => Boolean(fallback))
+  }
+  return Array.from({ length: n }, (_, i) =>
+    Boolean(flags[i] ?? flags[flags.length - 1] ?? fallback),
+  )
+}
+
+/** true, если все полосы на подвесе (для поля hangMount) */
+export function allStripsHangMount(flags: boolean[]): boolean {
+  return flags.length > 0 && flags.every(Boolean)
+}
+
+/**
  * Высоты полос в рядах: длина = stripCount, каждая ≥1 и ≤cabinetsHigh.
  * Пустой/короткий массив — все полосы на полную высоту стены.
  */
@@ -190,9 +213,10 @@ export function normalizeStripHeights(
 export const MAX_STRIP_HEIGHT_ROWS = 200
 
 /** Жёсткий потолок при загрузке сохранённого проекта — выше сбрасываем сетку */
-export const HARD_MAX_CABINETS_HIGH = 50
-export const HARD_MAX_CABINETS_WIDE = 50
-export const HARD_MAX_GRID_CELLS = 200
+export const HARD_MAX_CABINETS_HIGH = 80
+export const HARD_MAX_CABINETS_WIDE = 80
+/** Потолок ячеек: выше — риск повесить вкладку. Не путать с рабочими экранами ~500–1500. */
+export const HARD_MAX_GRID_CELLS = 2500
 
 /** Сохранённая конфигурация могла «раздуть» сетку и повесить вкладку */
 export function isAbsurdGrid(config: ScreenConfig): boolean {
@@ -201,8 +225,8 @@ export function isAbsurdGrid(config: ScreenConfig): boolean {
     cells > HARD_MAX_GRID_CELLS ||
     config.cabinetsHigh > HARD_MAX_CABINETS_HIGH ||
     config.cabinetsWide > HARD_MAX_CABINETS_WIDE ||
-    config.wallHeightM > 25 ||
-    config.wallWidthM > 25 ||
+    config.wallHeightM > 40 ||
+    config.wallWidthM > 40 ||
     (config.stripHeights ?? []).some((h) => h > HARD_MAX_CABINETS_HIGH)
   )
 }
@@ -571,6 +595,12 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     stripWidths.length,
     controllers.map((c) => c.id),
   )
+  const stripHangMount = normalizeStripHangMount(
+    working.stripHangMount,
+    stripWidths.length,
+    working.hangMount,
+  )
+  const hangMount = allStripsHangMount(stripHangMount)
   const stripPitchConfigs = normalizeStripPitchConfigs(
     working.stripPitchConfigs,
     stripWidths.length,
@@ -685,6 +715,10 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
   const idsSame =
     stripControllerIds.length === (config.stripControllerIds?.length ?? 0) &&
     stripControllerIds.every((id, i) => id === config.stripControllerIds?.[i])
+  const hangFlagsSame =
+    stripHangMount.length === (config.stripHangMount?.length ?? 0) &&
+    stripHangMount.every((h, i) => h === Boolean(config.stripHangMount?.[i]))
+  const hangSame = hangMount === Boolean(config.hangMount)
   const pitchSame =
     stripPitchConfigs.length === (config.stripPitchConfigs?.length ?? 0) &&
     stripPitchConfigs.every((p, i) => {
@@ -729,6 +763,8 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     stripsSame &&
     heightsSame &&
     idsSame &&
+    hangFlagsSame &&
+    hangSame &&
     pitchSame &&
     dualSame &&
     controllersSame &&
@@ -736,6 +772,7 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     mixSame &&
     config.dualVx1000 !== undefined &&
     config.stripControllerIds !== undefined &&
+    config.stripHangMount !== undefined &&
     config.stripPitchConfigs !== undefined &&
     config.stripHeights !== undefined &&
     config.stripRowMixBands !== undefined &&
@@ -750,6 +787,8 @@ export function syncCabinetGridFromMeters(config: ScreenConfig): ScreenConfig {
     wallHeightM,
     stripWidths,
     stripHeights,
+    hangMount,
+    stripHangMount,
     dualVx1000,
     controllerModel,
     controllers,

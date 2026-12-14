@@ -187,10 +187,17 @@ export interface ScreenConfig {
   powerFeedMode: PowerFeedMode
 
   /**
-   * Подвес (Hang / תלייה): вместо шпрайцев — тросы/подвесы
-   * по метрам ширины стены (1 м → 1 подвес). По умолчанию выкл.
+   * Подвес (Hang / תלייה) для всего экрана / дефолт новых полос.
+   * При нескольких стрипах точный режим — в stripHangMount (часть на подвесе, часть на шпрайцах).
+   * hangMount === true только если все полосы на подвесе (обратная совместимость).
    */
   hangMount: boolean
+
+  /**
+   * Подвес по каждой полосе (длина = число стрипов).
+   * true — тросы/подвес; false — шпрайцы. Пусто — все как hangMount.
+   */
+  stripHangMount: boolean[]
 
   /**
    * Вертикальные полосы (группы колонок). Ширины в кабинетах; сумма = cabinetsWide.
@@ -609,6 +616,8 @@ const DEFAULT_SCREEN_FIELDS: Omit<ScreenConfig, 'id' | 'name' | 'emptyCabinets'>
 
   hangMount: false,
 
+  stripHangMount: [false],
+
   stripWidths: [12],
 
   /** Пусто = все полосы на полную высоту стены (заполняет sync) */
@@ -679,6 +688,10 @@ export function createScreen(
       partial?.stripRowMixBands ?? DEFAULT_SCREEN_FIELDS.stripRowMixBands,
 
     stripHeights: partial?.stripHeights ?? [],
+
+    stripHangMount:
+      partial?.stripHangMount ??
+      DEFAULT_SCREEN_FIELDS.stripHangMount,
 
     backupPortMode: partial?.backupPortMode ?? DEFAULT_SCREEN_FIELDS.backupPortMode,
 

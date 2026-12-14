@@ -105,6 +105,8 @@ interface GridVisualizationProps {
   dualVx1000?: boolean
   /** Назначение стрипов на контроллер (id аппарата) */
   stripControllerIds?: number[]
+  /** Все id аппаратов экрана (Ctrl 1..N) — для панели при >2 контроллерах */
+  controllerIds?: number[]
   /** Ручной контроллер для data-порта в manual mode */
   dataPortControllers?: Record<number, number>
   onSetDataPortController?: (port: number, controllerId: number) => void
@@ -690,6 +692,7 @@ export default memo(function GridVisualization({
   stripHeights: stripHeightsProp,
   dualVx1000 = false,
   stripControllerIds: stripControllerIdsProp,
+  controllerIds: controllerIdsProp,
   dataPortControllers,
   onSetDataPortController,
   lineColorOverrides,
@@ -995,12 +998,16 @@ export default memo(function GridVisualization({
   }, [isData, dataChains])
 
   const multiControllerIds = useMemo(() => {
+    const fromUnits = [...new Set(controllerIdsProp ?? [])].filter(
+      (id) => Number.isFinite(id) && id >= 1,
+    )
+    if (fromUnits.length > 0) return fromUnits.sort((a, b) => a - b)
     const fromStrips = [...new Set(stripControllerIdsProp ?? [])].filter(
       (id) => Number.isFinite(id) && id >= 1,
     )
     if (fromStrips.length > 0) return fromStrips.sort((a, b) => a - b)
     return [1, 2]
-  }, [stripControllerIdsProp])
+  }, [controllerIdsProp, stripControllerIdsProp])
 
   const dualVxPreviewLabels = useMemo(() => {
     if (!isData || !dualVx1000 || stripWidths.length <= 1 || !manualMode) {

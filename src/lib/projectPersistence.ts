@@ -18,6 +18,8 @@ export interface PersistedProject {
   gridLayout: GridLayout
   showCombinedPacking: boolean
   equipmentList: EquipmentListState | null
+  /** Режим Empty из сайдбара — тоже часть «процесса» */
+  emptyPaintMode?: boolean
 }
 
 export function createDefaultPersistedProject(): PersistedProject {
@@ -33,6 +35,7 @@ export function createDefaultPersistedProject(): PersistedProject {
     gridLayout: 'stacked',
     showCombinedPacking: false,
     equipmentList: null,
+    emptyPaintMode: false,
   }
 }
 
@@ -114,6 +117,7 @@ export function loadPersistedProject(): PersistedProject | null {
       gridLayout,
       showCombinedPacking: Boolean(parsed.showCombinedPacking),
       equipmentList: parsed.equipmentList ?? null,
+      emptyPaintMode: Boolean(parsed.emptyPaintMode),
     }
     // Восстановили из session — сразу закрепим в localStorage
     savePersistedProject(project)
@@ -121,6 +125,16 @@ export function loadPersistedProject(): PersistedProject | null {
   } catch {
     return null
   }
+}
+
+/** Просит браузер не вычищать localStorage (мобильные / мало места) */
+export function requestPersistentStorage(): void {
+  if (typeof navigator === 'undefined') return
+  const storage = navigator.storage
+  if (!storage?.persist) return
+  void storage.persist().catch(() => {
+    // ignore — не все браузеры разрешают
+  })
 }
 
 /** Сохраняет проект в localStorage (телефон и ПК — каждый в своём браузере) */

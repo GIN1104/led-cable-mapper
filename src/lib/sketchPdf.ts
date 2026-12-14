@@ -320,7 +320,12 @@ export function applySketchToScreen(screen: ScreenConfig, reading: SketchReading
     stripPitchConfigs: [{ kind: 'inherit' }],
     wallWidthM: wallWidthM ?? screen.wallWidthM,
     wallHeightM: wallHeightM ?? screen.wallHeightM,
-    ...(reading.hangMount != null ? { hangMount: reading.hangMount } : {}),
+    ...(reading.hangMount != null
+      ? {
+          hangMount: reading.hangMount,
+          stripHangMount: [reading.hangMount],
+        }
+      : {}),
   }
   if (reading.pitchPreset && reading.pitchPreset !== 'custom') {
     next = applyPitchPreset(next, reading.pitchPreset)

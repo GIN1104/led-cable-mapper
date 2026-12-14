@@ -5,6 +5,7 @@ import {
   isRowActiveInStrip,
   normalizeScreenControllers,
   normalizeStripControllerIds,
+  normalizeStripHangMount,
   normalizeStripHeights,
   normalizeStripWidths,
   stripColumnRanges,
@@ -410,49 +411,86 @@ export function resolveEquipmentScreenResults(
 }
 
 /**
- * Шпрайцы на один экран: ceil(ширина м) + 1.
- * Со стрипами — каждый стрип как отдельный экран (пример: 2 м → 3 шт).
+ * Ширина полосы в метрах (доля от стены по колонкам).
+ */
+function stripWidthMeters(screen: ScreenConfig, cols: number): number {
+  const wide = Math.max(1, screen.cabinetsWide)
+  return (screen.wallWidthM * Math.max(1, cols)) / wide
+}
+
+/**
+ * Шпрайцы на один экран: ceil(ширина м) + 1 на каждую полосу без подвеса.
+ * Часть стрипов может быть на подвесе — для них шпрайцы не считаем.
  */
 function sprayersForScreen(screen: ScreenConfig): number {
-  if (screen.hangMount) return 0
-
   const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
+  const hangs = normalizeStripHangMount(
+    screen.stripHangMount,
+    stripWidths.length,
+    screen.hangMount,
+  )
   if (stripWidths.length <= 1) {
-    return Math.ceil(screen.wallWidthM) + 1
+    return hangs[0] ? 0 : Math.ceil(screen.wallWidthM) + 1
   }
-
-  const wide = Math.max(1, screen.cabinetsWide)
-  return stripWidths.reduce((sum, cols) => {
-    const stripWidthM = (screen.wallWidthM * cols) / wide
-    return sum + Math.ceil(stripWidthM) + 1
+  return stripWidths.reduce((sum, cols, i) => {
+    if (hangs[i]) return sum
+    return sum + Math.ceil(stripWidthMeters(screen, cols)) + 1
   }, 0)
 }
 
 /**
- * Шпрайцы: сумма по экранам без подвеса (hangMount === false).
+ * Шпрайцы: сумма по экранам / полосам без подвеса.
  */
 function sumSprayers(screens: ScreenConfig[]): number {
   return screens.reduce((sum, screen) => sum + sprayersForScreen(screen), 0)
 }
 
 /**
- * Подвес (תלייה): 1 м ширины → 1 шт. Только экраны с hangMount.
- * Math.max(1, Math.ceil(wallWidthM)), чтобы не занижать.
+ * Подвес (תלייה): 1 м ширины полосы → 1 шт. Только полосы с hang.
+ * Math.max(1, Math.ceil(widthM)), чтобы не занижать.
  */
+function hangersForScreen(screen: ScreenConfig): number {
+  const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
+  const hangs = normalizeStripHangMount(
+    screen.stripHangMount,
+    stripWidths.length,
+    screen.hangMount,
+  )
+  if (stripWidths.length <= 1) {
+    return hangs[0] ? Math.max(1, Math.ceil(screen.wallWidthM)) : 0
+  }
+  return stripWidths.reduce((sum, cols, i) => {
+    if (!hangs[i]) return sum
+    return sum + Math.max(1, Math.ceil(stripWidthMeters(screen, cols)))
+  }, 0)
+}
+
 function sumHangers(screens: ScreenConfig[]): number {
-  return screens
-    .filter((screen) => screen.hangMount)
-    .reduce((sum, screen) => sum + Math.max(1, Math.ceil(screen.wallWidthM)), 0)
+  return screens.reduce((sum, screen) => sum + hangersForScreen(screen), 0)
 }
 
 /**
- * Тросы (רצועות תלייה): 1.5 × ширина в м, округление вверх.
- * Только экраны с hangMount. Пример: 10м → 15, 7м → 11.
+ * Тросы (רצועות תלייה): 1.5 × ширина полосы в м, округление вверх.
+ * Только полосы с hang. Пример: 10м → 15, 7м → 11.
  */
+function hangStrapsForScreen(screen: ScreenConfig): number {
+  const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
+  const hangs = normalizeStripHangMount(
+    screen.stripHangMount,
+    stripWidths.length,
+    screen.hangMount,
+  )
+  if (stripWidths.length <= 1) {
+    return hangs[0] ? Math.ceil(screen.wallWidthM * 1.5) : 0
+  }
+  return stripWidths.reduce((sum, cols, i) => {
+    if (!hangs[i]) return sum
+    return sum + Math.ceil(stripWidthMeters(screen, cols) * 1.5)
+  }, 0)
+}
+
 function sumHangStraps(screens: ScreenConfig[]): number {
-  return screens
-    .filter((screen) => screen.hangMount)
-    .reduce((sum, screen) => sum + Math.ceil(screen.wallWidthM * 1.5), 0)
+  return screens.reduce((sum, screen) => sum + hangStrapsForScreen(screen), 0)
 }
 
 /**
