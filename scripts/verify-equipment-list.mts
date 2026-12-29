@@ -10,8 +10,10 @@ import {
   aggregateCvtOptical,
   aggregateLedCards,
   buildEquipmentListState,
+  buildScreenSummary,
   buildScreenSummaryLine,
   countActiveCabinetsByType,
+  equipmentListToXlsxBlob,
   dataLinesPerController,
   resolveCvtModel,
   resolveCvtQtyForScreen,
@@ -555,6 +557,11 @@ assertEq('tikshoret 40 → 40', tikshoretCableQuantity(40), 40)
 assertEq('tikshoret 60 → 60', tikshoretCableQuantity(60), 60)
 assertEq('tikshoret 61 → 100', tikshoretCableQuantity(61), 100)
 assertEq('tikshoret 80 → 100', tikshoretCableQuantity(80), 100)
+// 120 кубиков: запас не должен раздувать тикшорет и соединяющие кабели до 170
+assertEq('tikshoret 120 → 140', tikshoretCableQuantity(120), 140)
+assertEq('tikshoret 120 is not 170', tikshoretCableQuantity(120) === 170 ? 1 : 0, 0)
+assertEq('jumpers 120 → 130', speakonJumpersQuantity(120), 130)
+assertEq('jumpers 120 is not 170', speakonJumpersQuantity(120) === 170 ? 1 : 0, 0)
 
 const cabinets10x3 = result10x3.summary.totalCabinets
 const expectedTikshoret = tikshoretCableQuantity(cabinets10x3)
@@ -790,6 +797,95 @@ assertEq(
   dualBuckets.map((b) => b.key).sort().join(','),
   '2.9,3.9-big',
 )
+
+// --- 120 кубиков и несколько стрипов в строке «Экран» ---
+console.log('\n=== 120 cabinets and one Excel screen per strip ===')
+const wall120 = applyPitchPreset(
+  syncCabinetGridFromMeters({
+    ...makeConfig(6, 5, 'wall120', 'Screen 1'),
+    cabinetWidthMm: 500,
+    cabinetHeightMm: 500,
+    pitchPreset: '3.9-small',
+    pixelPitchMm: 3.9,
+  }),
+  '3.9-small',
+)
+const result120 = computeRouting(wall120)
+assertEq('120 wall cabinets', result120.summary.totalCabinets, 120)
+const results120 = [{ screen: wall120, result: result120 }]
+const tik120 = resolveEquipmentAutoQuantity(
+  'dataCables',
+  [wall120],
+  results120,
+  result120.cableSchedule,
+)
+const jump120 = resolveEquipmentAutoQuantity(
+  'speakonJumpers',
+  [wall120],
+  results120,
+  result120.cableSchedule,
+)
+assertEq('120 cab tikshoret', tik120, 140)
+assertEq('120 cab jumpers', jump120, 130)
+assertEq('120 cab tikshoret not 170', tik120 === 170 ? 1 : 0, 0)
+assertEq('120 cab jumpers not 170', jump120 === 170 ? 1 : 0, 0)
+
+let threeStrips = syncCabinetGridFromMeters({
+  ...wall120,
+  stripWidths: [4, 4, 4],
+  stripHeights: [10, 8, 6],
+})
+threeStrips = syncCabinetGridFromMeters(threeStrips)
+const threeResult = computeRouting(threeStrips)
+const threeSummary = buildScreenSummary([{ screen: threeStrips, result: threeResult }])
+const threeLines = threeSummary.split('\n')
+assertEq('three strips → three screen lines', threeLines.length, 3)
+assertEq(
+  'strip 1 size 2×5',
+  threeLines[0]?.includes('экран 1: 2×5m') ? 1 : 0,
+  1,
+)
+assertEq(
+  'strip 2 size 2×4',
+  threeLines[1]?.includes('экран 2: 2×4m') ? 1 : 0,
+  1,
+)
+assertEq(
+  'strip 3 size 2×3',
+  threeLines[2]?.includes('экран 3: 2×3m') ? 1 : 0,
+  1,
+)
+assertEq(
+  'strip lines keep cabinet counts',
+  threeLines[0]?.includes('40 cab') &&
+    threeLines[1]?.includes('32 cab') &&
+    threeLines[2]?.includes('24 cab')
+    ? 1
+    : 0,
+  1,
+)
+
+const threeState = buildEquipmentListState(
+  [threeStrips],
+  [{ screen: threeStrips, result: threeResult }],
+  threeResult.cableSchedule,
+  threeResult.packingList,
+)
+assertEq('list screen row has 3 strips', qtyById(threeState, 'screen').split('\n').length, 3)
+
+const xlsxBlob = await equipmentListToXlsxBlob(threeState)
+const xlsxBuf = Buffer.from(await xlsxBlob.arrayBuffer())
+const ExcelJS = (await import('exceljs')).default
+const workbook = new ExcelJS.Workbook()
+await workbook.xlsx.load(xlsxBuf)
+const sheet = workbook.getWorksheet('לדים')
+const screenQty = String(sheet?.getRow(6).getCell(3).value ?? '')
+assertEq('excel screen cell has 3 lines', screenQty.split('\n').length, 3)
+assertEq('excel lists strip sizes', screenQty.includes('2×5m') && screenQty.includes('2×4m') && screenQty.includes('2×3m') ? 1 : 0, 1)
+const excelTik = String(sheet?.getRow(6 + threeState.rows.findIndex((r) => r.id === 'comm-cable')).getCell(3).value ?? '')
+const excelJump = String(sheet?.getRow(6 + threeState.rows.findIndex((r) => r.id === 'speakon-jumpers')).getCell(3).value ?? '')
+assertEq('excel tikshoret not 170', excelTik === '170' ? 1 : 0, 0)
+assertEq('excel jumpers not 170', excelJump === '170' ? 1 : 0, 0)
 
 if (failed > 0) {
   console.error(`\n${failed} assertion(s) failed`)

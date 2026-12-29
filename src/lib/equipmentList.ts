@@ -234,6 +234,7 @@ export function cabinetTypeMetaFromGeo(geo: {
 export function countActiveCabinetsByType(
   screen: ScreenConfig,
   emptyCabinets: string[] = screen.emptyCabinets ?? [],
+  onlyStripIndex?: number,
 ): CabinetTypeBucket[] {
   const empty = new Set(emptyCabinets)
   const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
@@ -251,6 +252,7 @@ export function countActiveCabinetsByType(
       if (empty.has(label)) continue
       const stripIdx =
         ranges.find((r) => col >= r.startCol && col < r.endCol)?.index ?? 0
+      if (onlyStripIndex != null && stripIdx !== onlyStripIndex) continue
       if (!isRowActiveInStrip(row, stripIdx, stripHeights, screen.cabinetsHigh)) {
         continue
       }
@@ -657,6 +659,49 @@ export function aggregateCvtOptical(
   return { quantity: totalQty, russian }
 }
 
+/** Размер полосы: ширина по кубикам полосы, высота по её рядам (микс Big/Small учитывается). */
+export function stripSizeMeters(
+  screen: ScreenConfig,
+  stripIndex: number,
+): { widthM: number; heightM: number } {
+  const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
+  const stripHeights = normalizeStripHeights(
+    screen.stripHeights,
+    stripWidths.length,
+    screen.cabinetsHigh,
+  )
+  const cols = stripWidths[stripIndex] ?? screen.cabinetsWide
+  const rows = stripHeights[stripIndex] ?? screen.cabinetsHigh
+  const geo = resolveStripPitch(screen, stripIndex)
+  let heightMm = 0
+  for (let rowInStrip = 0; rowInStrip < rows; rowInStrip++) {
+    const mix = resolveStripRowMixPitch(screen, stripIndex, rowInStrip)
+    heightMm += (mix ?? geo).cabinetHeightMm
+  }
+  return {
+    widthM: (Math.max(1, cols) * geo.cabinetWidthMm) / 1000,
+    heightM: heightMm / 1000,
+  }
+}
+
+function formatCabinetBuckets(
+  buckets: CabinetTypeBucket[],
+  fallbackCabinets: number,
+  fallbackWidthMm: number,
+  fallbackHeightMm: number,
+): string {
+  if (buckets.length === 0) {
+    const perCase = cabinetsPerCase(fallbackWidthMm, fallbackHeightMm)
+    const cases = Math.ceil(Math.max(0, fallbackCabinets) / perCase)
+    return `${fallbackCabinets} cab, ${cases} cases`
+  }
+  if (buckets.length === 1) {
+    const b = buckets[0]!
+    return `${b.label}: ${b.count} cab, ${b.cases} cases`
+  }
+  return buckets.map((b) => `${b.label}: ${b.count} cab, ${b.cases} cases`).join('; ')
+}
+
 /** Описание экрана: при миксе — отдельно большие / маленькие / питчи */
 export function buildScreenSummaryLine(
   screen: ScreenConfig,
@@ -665,32 +710,57 @@ export function buildScreenSummaryLine(
   const w = formatMeters(screen.wallWidthM)
   const h = formatMeters(screen.wallHeightM)
   const buckets = countActiveCabinetsByType(screen)
-
-  if (buckets.length === 0) {
-    const perCase = cabinetsPerCase(screen.cabinetWidthMm, screen.cabinetHeightMm)
-    const cases = Math.ceil(Math.max(0, activeCabinets) / perCase)
-    return `${screen.name}: ${w}×${h}m (${activeCabinets} cab, ${cases} cases)`
-  }
-
-  if (buckets.length === 1) {
-    const b = buckets[0]!
-    return `${screen.name}: ${w}×${h}m (${b.label}: ${b.count} cab, ${b.cases} cases)`
-  }
-
-  const parts = buckets.map(
-    (b) => `${b.label}: ${b.count} cab, ${b.cases} cases`,
+  const detail = formatCabinetBuckets(
+    buckets,
+    activeCabinets,
+    screen.cabinetWidthMm,
+    screen.cabinetHeightMm,
   )
-  return `${screen.name}: ${w}×${h}m — ${parts.join('; ')}`
+  if (buckets.length > 1) {
+    return `${screen.name}: ${w}×${h}m — ${detail}`
+  }
+  return `${screen.name}: ${w}×${h}m (${detail})`
+}
+
+/** Одна строка на полосу: в списке это отдельный экран со своим размером. */
+export function buildStripSummaryLine(
+  screen: ScreenConfig,
+  stripIndex: number,
+  stripCount: number,
+): string {
+  const { widthM, heightM } = stripSizeMeters(screen, stripIndex)
+  const buckets = countActiveCabinetsByType(screen, screen.emptyCabinets ?? [], stripIndex)
+  const cabinets = buckets.reduce((sum, b) => sum + b.count, 0)
+  const geo = resolveStripPitch(screen, stripIndex)
+  const detail = formatCabinetBuckets(
+    buckets,
+    cabinets,
+    geo.cabinetWidthMm,
+    geo.cabinetHeightMm,
+  )
+  const title =
+    stripCount > 1 ? `${screen.name} · экран ${stripIndex + 1}` : screen.name
+  const size = `${formatMeters(widthM)}×${formatMeters(heightM)}m`
+  if (buckets.length > 1) return `${title}: ${size} — ${detail}`
+  return `${title}: ${size} (${detail})`
 }
 
 export function buildScreenSummary(
   results: { screen: ScreenConfig; result: RoutingResult }[],
 ): string {
-  return results
-    .map(({ screen, result }) =>
-      buildScreenSummaryLine(screen, result.summary.totalCabinets),
-    )
-    .join('\n')
+  const lines: string[] = []
+  for (const { screen, result } of results) {
+    const stripWidths = normalizeStripWidths(screen.stripWidths, screen.cabinetsWide)
+    if (stripWidths.length <= 1) {
+      lines.push(buildScreenSummaryLine(screen, result.summary.totalCabinets))
+      continue
+    }
+    // Несколько полос — в Excel столько экранов, сколько стрипов, у каждого свой размер
+    for (let i = 0; i < stripWidths.length; i++) {
+      lines.push(buildStripSummaryLine(screen, i, stripWidths.length))
+    }
+  }
+  return lines.join('\n')
 }
 
 /** Вычисляет авто-значения количества по ключу */
@@ -1036,7 +1106,7 @@ export async function equipmentListToXlsxBlob(
 
   worksheet.getColumn(1).width = 25.14
   worksheet.getColumn(2).width = 32
-  worksheet.getColumn(3).width = 37
+  worksheet.getColumn(3).width = 62
   worksheet.getColumn(4).width = 50.71
 
   const metaFont = { name: 'Arial', size: 12, bold: true, color: { theme: 1 } }
@@ -1096,10 +1166,14 @@ export async function equipmentListToXlsxBlob(
   dataRows.forEach((row, index) => {
     const rowIndex = dataStart + index
     const excelRow = worksheet.getRow(rowIndex)
+    const wrappedLines = (value: string, width: number) =>
+      String(value)
+        .split(/\r?\n/)
+        .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / width)), 0)
     const lineCount = Math.max(
       1,
-      String(row.quantity).split(/\r?\n/).length,
-      String(row.russian).split(/\r?\n/).length,
+      wrappedLines(String(row.quantity), 58),
+      wrappedLines(String(row.russian), 30),
     )
     excelRow.height = lineCount > 1 ? Math.max(14.25, lineCount * 14.25) : 14.25
 
