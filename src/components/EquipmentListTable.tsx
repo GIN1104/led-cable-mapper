@@ -157,7 +157,7 @@ export default function EquipmentListTable({
               <tr className="border-b border-slate-100 bg-slate-50 text-slate-500">
                 <th className="px-3 py-2.5 font-semibold">ציוד</th>
                 <th className="px-3 py-2.5 font-semibold">Оборудование</th>
-                <th className="w-40 px-3 py-2.5 font-semibold">כמויות</th>
+                <th className="min-w-[22rem] px-3 py-2.5 font-semibold">כמויות</th>
                 <th className="w-28 px-3 py-2.5 font-semibold">תופסות</th>
                 <th className="w-10 px-2 py-2.5" aria-label="Действия" />
               </tr>
@@ -184,7 +184,7 @@ export default function EquipmentListTable({
                     <td className="px-3 py-1.5">
                       {isScreenRow ? (
                         <textarea
-                          rows={Math.max(2, screenLineCount)}
+                          rows={Math.max(2, screenLineCount + 1)}
                           value={row.quantity}
                           onChange={(e) =>
                             updateRow(row.id, {
@@ -193,7 +193,7 @@ export default function EquipmentListTable({
                             })
                           }
                           placeholder="Screen 1: 10×3m (60 cab, 10 cases)"
-                          className="w-full rounded border border-slate-200 px-2 py-1 font-mono text-[11px] leading-snug text-slate-800 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                          className="min-w-[22rem] w-full rounded border border-slate-200 px-2 py-1 font-mono text-[11px] leading-snug text-slate-800 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
                         />
                       ) : (
                         <input
