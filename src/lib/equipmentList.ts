@@ -500,6 +500,7 @@ function sumHangStraps(screens: ScreenConfig[]): number {
 export const LED_CARD_BY_CONTROLLER: Record<ControllerModel, string> = {
   TB60: 'TB60',
   'NovaStar VX1000': 'NovaStar VX1000',
+  'NovaStar VX1000 Pro': 'NovaStar VX1000 Pro',
   'NovaStar VX2000': 'NovaStar VX2000',
   'NovaStar 600': 'NovaStar 600',
   'NovaStar H2': 'NovaStar H2',

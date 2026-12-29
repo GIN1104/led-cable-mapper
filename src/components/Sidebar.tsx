@@ -1993,6 +1993,13 @@ export default function Sidebar({
             </select>
 
           </Field>
+          {config.controllerModel === 'NovaStar VX1000 Pro' && (
+            <p className="text-[11px] leading-snug text-slate-600">
+              Входы VX1000 Pro: HDMI 2.0 и OPT 1 — до 4096×2160@60 (кастом до
+              8192 по ширине / 8188 по высоте); HDMI 1.3 ×2 и 3G-SDI — до
+              1920×1080. DVI на Pro нет.
+            </p>
+          )}
 
           <Field label="Signal Backup (V-Backup)">
 

@@ -101,6 +101,19 @@ const DEVICES: DeviceLimits[] = [
     suggestInput: { width: 3840, height: 1080 },
   },
   {
+    // VX1000 Pro: HDMI 2.0 / OPT 1 — 4K; HDMI 1.3 ×2 и 3G-SDI — 1080p
+    model: 'NovaStar VX1000 Pro',
+    name: 'VX1000 Pro',
+    ports: 10,
+    maxOutputPixels: 6_500_000,
+    maxOutputWidth: 10_240,
+    maxOutputHeight: 8192,
+    maxInputWidth: 8192,
+    maxInputHeight: 8188,
+    maxInputPixels60: 4096 * 2160,
+    suggestInput: { width: 3840, height: 2160 },
+  },
+  {
     model: 'NovaStar VX2000',
     name: 'VX2000',
     ports: 20,
@@ -143,6 +156,7 @@ const LADDER: ControllerModel[] = [
   'Linsn',
   'NovaStar 600',
   'NovaStar VX1000',
+  'NovaStar VX1000 Pro',
   'NovaStar VX2000',
   'NovaStar MCTRL4K',
   'NovaStar H2',
@@ -293,7 +307,9 @@ export function assessControllerResolution(args: {
 
   const inputText = now.input
     ? null
-    : `Вход ${size(wide, high)} @ ${hz} Гц больше, чем берёт ${name}: до ${size(inCap.width, inCap.height)} и ${pixelsLabel(inCap.pixels)}.`
+    : model === 'NovaStar VX1000 Pro'
+      ? `Вход ${size(wide, high)} @ ${hz} Гц больше, чем берут входы ${name}: HDMI 2.0 / OPT 1 до ${size(inCap.width, inCap.height)} и ${pixelsLabel(inCap.pixels)} (4K 4096×2160); HDMI 1.3 ×2 и 3G-SDI — до 1920×1080.`
+      : `Вход ${size(wide, high)} @ ${hz} Гц больше, чем берёт ${name}: до ${size(inCap.width, inCap.height)} и ${pixelsLabel(inCap.pixels)}.`
 
   if (now.output) {
     const at50 = fitsInput(wide, high, inputFit(device, 50))

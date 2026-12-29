@@ -5,6 +5,7 @@ import { syncCabinetGridFromMeters } from '../lib/cabinetGrid'
 export type ControllerModel =
   | 'TB60'
   | 'NovaStar VX1000'
+  | 'NovaStar VX1000 Pro'
   | 'NovaStar VX2000'
   | 'NovaStar 600'
   | 'NovaStar H2'
@@ -16,6 +17,7 @@ export type ControllerModel =
 export const CONTROLLER_MODELS: ControllerModel[] = [
   'TB60',
   'NovaStar VX1000',
+  'NovaStar VX1000 Pro',
   'NovaStar VX2000',
   'NovaStar 600',
   'NovaStar H2',
